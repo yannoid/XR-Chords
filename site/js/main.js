@@ -165,13 +165,14 @@ function updateTuner() {
   if (++tunerFrame % 2) return; // ~40 analyses per second are plenty
   const r = tuner.update();
   rig.setTunerString(r ? r.string.s : null);
-  renderTunerDom();
+  if (tunerFrame % 6 === 0) renderTunerDom();
 }
 function tunerState() {
   const r = tuner.reading;
   return {
     tunerOn: tunerShown && (tuner.active || !!tuner.error),
     tunerError: tuner.error,
+    tunerLevel: Math.round(tuner.level * 20) / 20,
     tuner: r ? { string: r.string, cents: r.cents, noteName: r.noteName, freq: r.freq, color: STRING_COLORS[r.string.s] } : null,
   };
 }
@@ -180,12 +181,18 @@ function renderTunerDom() {
   btn.textContent = tuner.active ? 'Arrêter l\'accordeur' : 'Démarrer l\'accordeur';
   if (tuner.error) { out.innerHTML = `<span style="color:#ff6b6b">${tuner.error}</span>`; return; }
   if (!tuner.active) { out.textContent = ''; return; }
+  const lv = tuner.level;
+  const meter = `<div class="tuner-meter" title="niveau du micro"><span>micro</span><b style="width:${Math.max(3, lv * 100).toFixed(0)}%;background:${lv > 0.85 ? '#ff6b6b' : lv > 0.25 ? '#3fe08f' : '#ffd84a'}"></b></div>`;
   const r = tuner.reading;
-  if (!r) { out.textContent = 'Joue une corde à vide…'; return; }
+  if (!r) {
+    out.innerHTML = meter + `<div>Joue une corde à vide et laisse-la sonner.</div>` +
+      (lv < 0.04 ? `<div class="muted">Le micro n'entend presque rien : vérifie qu'il n'est pas coupé.</div>` : '');
+    return;
+  }
   const col = '#' + STRING_COLORS[r.string.s].toString(16).padStart(6, '0');
   const ok = Math.abs(r.cents) <= 5;
   const pos = 50 + Math.max(-50, Math.min(50, r.cents));
-  out.innerHTML = `<div class="tuner-line"><b style="color:${col}">${r.string.s} · ${r.string.name} (${r.string.note})</b> <span class="muted">entendu ${r.noteName}, ${r.freq.toFixed(1).replace('.', ',')} Hz</span></div>
+  out.innerHTML = meter + `<div class="tuner-line"><b style="color:${col}">${r.string.s} · ${r.string.name} (${r.string.note})</b> <span class="muted">entendu ${r.noteName}, ${r.freq.toFixed(1).replace('.', ',')} Hz</span></div>
     <div class="tuner-gauge"><i class="ok"></i><i class="needle" style="left:${pos}%;background:${ok ? '#3fe08f' : '#ffd84a'}"></i></div>
     <div style="color:${ok ? '#3fe08f' : '#ffd84a'};font-weight:800">${ok ? 'Juste ✓' : r.cents < 0 ? `Trop bas de ${Math.round(-r.cents)} cents : serre la corde` : `Trop haut de ${Math.round(r.cents)} cents : desserre la corde`}</div>`;
 }

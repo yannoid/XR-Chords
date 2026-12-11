@@ -141,9 +141,18 @@ export class XRPanel {
   _drawTuner(s) {
     const g = this.g, r = s.tuner;
     this._btn('tuner', 36, 110, 260, 70, '◂ Retour', { small: true });
-    this._text('Accordage standard : Mi La Ré Sol Si Mi', 330, 156, { size: 28, color: '#cfd3ff', weight: 600 });
+    // microphone level: tells "nothing reaches the mic" apart from "heard but not recognized"
+    this._text('micro', 330, 156, { size: 26, color: '#aab', weight: 600 });
+    g.fillStyle = 'rgba(255,255,255,0.12)'; g.beginPath(); g.roundRect(420, 130, 744, 30, 15); g.fill();
+    const lv = Math.max(0, Math.min(1, s.tunerLevel || 0));
+    g.fillStyle = lv > 0.85 ? '#ff6b6b' : lv > 0.25 ? '#3fe08f' : '#ffd84a';
+    g.beginPath(); g.roundRect(420, 130, Math.max(30, 744 * lv), 30, 15); g.fill();
     if (s.tunerError) { this._text(s.tunerError, 600, 320, { size: 32, color: '#ff6b6b', weight: 700, align: 'center' }); return; }
-    if (!r) { this._text('Joue une corde à vide…', 600, 320, { size: 40, color: '#cfd3ff', weight: 700, align: 'center' }); return; }
+    if (!r) {
+      this._text('Joue une corde à vide, laisse-la sonner', 600, 300, { size: 38, color: '#cfd3ff', weight: 700, align: 'center' });
+      this._text(lv < 0.04 ? 'Le micro n\'entend presque rien : vérifie qu\'il n\'est pas coupé dans le casque' : 'Accordage standard : Mi La Ré Sol Si Mi', 600, 360, { size: 26, color: lv < 0.04 ? '#ffd84a' : '#aab', weight: 600, align: 'center' });
+      return;
+    }
     const col = '#' + r.color.toString(16).padStart(6, '0');
     // string badge
     g.fillStyle = col; g.beginPath(); g.arc(110, 290, 62, 0, Math.PI * 2); g.fill();
