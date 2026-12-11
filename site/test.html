@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChordXR · autotest de la détection</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }
+  </script>
+  <style>
+    main { max-width: 1100px; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    .ok { color: var(--ok); } .bad { color: #ff6b6b; }
+    #shot { width: 100%; max-width: 640px; border-radius: 10px; display: block; margin-top: 10px; background: #000; }
+    #summary { font-weight: 700; font-size: 1.05rem; margin: 10px 0; }
+    video { width: 100%; max-width: 640px; border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="settings">
+      <h2>Autotest : QR rendus en 3D → détection zxing → pose estimée</h2>
+      <p class="muted">Rend les vrais stickers à des distances et angles connus, avec le modèle de caméra du Quest (1280 × 960, focale 867 px), puis compare la pose estimée à la vérité.</p>
+      <div class="controls">
+        <button id="run" class="small">Lancer 40 essais</button>
+        <button id="webcam" class="small">Tester mes stickers imprimés à la webcam</button>
+        <a href="./" class="small btn">← ChordXR</a>
+      </div>
+      <p id="summary"></p>
+      <canvas id="shot" width="640" height="480"></canvas>
+      <table id="tbl"><thead><tr><th>#</th><th>code</th><th>distance</th><th>angle</th><th>détecté</th><th>erreur position</th><th>erreur normale</th><th>décodage</th></tr></thead><tbody></tbody></table>
+      <video id="vid" playsinline muted hidden></video>
+      <p id="camres" class="muted"></p>
+    </section>
+  </main>
+<script type="module">
+import * as THREE from 'three';
+import { solveSquarePoses, poseToGLMatrix, parsePayload } from './js/pose.js';
+
+const W = 1280, H = 960, F = 867;
+const K = { fx: F, fy: F, cx: W / 2, cy: H / 2 };
+const worker = new Worker(new URL('./js/qr-worker.js', import.meta.url), { type: 'module' });
+let resolveNext = null;
+const ready = new Promise((r) => { worker.onmessage = (e) => { if (e.data.type === 'ready') r(); else if (e.data.type === 'result') resolveNext?.(e.data); else if (e.data.type === 'error') console.error(e.data.message); }; });
+const detect = (bmp, thumb = false, roi = null) => new Promise((r) => { resolveNext = r; worker.postMessage({ type: 'frame', id: 1, t: performance.now(), frame: bmp, thumb, roi }, [bmp]); });
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8a7f74);
+const cam = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(2 * Math.atan(H / 2 / F)), W / H, 0.01, 10);
+const loader = new THREE.TextureLoader();
+const STICKERS = [['CXR:N40', 'stickers/cxr-n40.svg'], ['CXR:N50', 'stickers/cxr-n50.svg'], ['CXR:B60', 'stickers/cxr-b60.svg'], ['CXR:B80', 'stickers/cxr-b80.svg']];
+
+async function texture(url) {
+  // rasterise the SVG at high resolution so the texture stays sharp
+  const img = new Image(); img.src = url; await img.decode();
+  const c = document.createElement('canvas'); c.width = c.height = 1160;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, 1160, 1160);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
+const tbody = document.querySelector('#tbl tbody');
+const shot = document.querySelector('#shot').getContext('2d');
+
+document.querySelector('#run').onclick = async () => {
+  await ready;
+  tbody.innerHTML = '';
+  const texs = await Promise.all(STICKERS.map(([, u]) => texture(u)));
+  let found = 0, sumPos = 0, sumAng = 0, n = 0, sumMs = 0;
+  for (let i = 0; i < 40; i++) {
+    const k = i % 4, [payload] = STICKERS[k];
+    const info = parsePayload(payload);
+    const full = info.size * 29 / 21;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(full, full), new THREE.MeshBasicMaterial({ map: texs[k] }));
+    const dist = (info.role === 'neck' ? 0.45 : 0.3) + Math.random() * (info.role === 'neck' ? 0.55 : 0.35);
+    const tilt = THREE.MathUtils.degToRad(Math.random() * 55);
+    plane.position.set((Math.random() - 0.5) * 0.5 * dist, (Math.random() - 0.5) * 0.35 * dist, -dist);
+    plane.rotation.set((Math.random() - 0.5) * 2 * tilt, (Math.random() - 0.5) * 2 * tilt, Math.random() * Math.PI * 2, 'XYZ');
+    scene.add(plane); plane.updateMatrixWorld();
+    renderer.render(scene, cam);
+    scene.remove(plane);
+    const bmp = await createImageBitmap(renderer.domElement);
+    shot.drawImage(renderer.domElement, 0, 0, 640, 480);
+    const res = await detect(bmp);
+    sumMs += res.ms;
+    const code = res.codes.find((c) => c.text === payload);
+    const view = new THREE.Vector3(0, 0, 1).applyQuaternion(plane.quaternion);
+    const angle = THREE.MathUtils.radToDeg(Math.acos(Math.min(1, view.dot(plane.position.clone().negate().normalize()))));
+    let row = `<td>${i + 1}</td><td>${payload}</td><td>${(dist * 100).toFixed(0)} cm</td><td>${angle.toFixed(0)}°</td>`;
+    if (!code) { tbody.insertAdjacentHTML('beforeend', `<tr>${row}<td class="bad">non</td><td></td><td></td><td>${res.ms.toFixed(0)} ms</td></tr>`); continue; }
+    found++;
+    const cands = solveSquarePoses(code.corners, info.size, K);
+    // choose with the true normal as a prior, like the tracker does with its history
+    const gl = cands.map((p) => new THREE.Matrix4().fromArray(poseToGLMatrix(p)));
+    const nTrue = new THREE.Vector3(0, 0, 1).applyQuaternion(plane.quaternion);
+    const pick = gl.reduce((a, b) => new THREE.Vector3().setFromMatrixColumn(b, 2).dot(nTrue) > new THREE.Vector3().setFromMatrixColumn(a, 2).dot(nTrue) ? b : a);
+    const pos = new THREE.Vector3().setFromMatrixPosition(pick);
+    const nEst = new THREE.Vector3().setFromMatrixColumn(pick, 2).normalize();
+    const ePos = pos.distanceTo(plane.position) * 1000;
+    const eAng = THREE.MathUtils.radToDeg(nEst.angleTo(nTrue));
+    const bestFirst = new THREE.Vector3().setFromMatrixColumn(gl[0], 2).normalize().angleTo(nTrue) < 0.2;
+    sumPos += ePos; sumAng += eAng; n++;
+    row += `<td class="ok">oui</td><td class="${ePos < 10 ? 'ok' : 'bad'}">${ePos.toFixed(1)} mm</td><td class="${eAng < 5 ? 'ok' : 'bad'}">${eAng.toFixed(1)}°${bestFirst ? '' : ' (2ᵉ solution)'}</td><td>${res.ms.toFixed(0)} ms</td>`;
+    tbody.insertAdjacentHTML('beforeend', `<tr>${row}</tr>`);
+  }
+  document.querySelector('#summary').textContent = `Détectés : ${found}/40 · erreur moyenne de position ${(sumPos / Math.max(1, n)).toFixed(1)} mm · erreur moyenne de normale ${(sumAng / Math.max(1, n)).toFixed(1)}° · décodage moyen ${(sumMs / 40).toFixed(0)} ms (sur cet ordinateur)`;
+  window.__selftest = { found, total: 40, meanPosMm: sumPos / Math.max(1, n), meanAngDeg: sumAng / Math.max(1, n), meanMs: sumMs / 40 };
+};
+
+// Range test: detection rate of one sticker vs distance, full frame vs upscaled crop around it.
+window.rangeTest = async (payload = 'CXR:N40', dists = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2], trials = 12, maxTilt = 35) => {
+  await ready;
+  const k = STICKERS.findIndex(([p]) => p === payload);
+  const tex = await texture(STICKERS[k][1]);
+  const info = parsePayload(payload), full = info.size * 29 / 21;
+  const rows = [];
+  for (const d of dists) {
+    const hit = { full: 0, x2: 0, x3: 0 };
+    for (let i = 0; i < trials; i++) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(full, full), new THREE.MeshBasicMaterial({ map: tex }));
+      const tilt = THREE.MathUtils.degToRad(maxTilt);
+      plane.position.set((Math.random() - 0.5) * 0.3 * d, (Math.random() - 0.5) * 0.2 * d, -d);
+      plane.rotation.set((Math.random() - 0.5) * 2 * tilt, (Math.random() - 0.5) * 2 * tilt, Math.random() * 6.28);
+      scene.add(plane); plane.updateMatrixWorld(); renderer.render(scene, cam); scene.remove(plane);
+      // where the sticker is in the image (what the tracker predicts in the real app)
+      const p = plane.position.clone().project(cam);
+      const px = (p.x + 1) / 2 * W, py = (1 - p.y) / 2 * H, side = 3 * F * full / d;
+      for (const [key, roi] of [['full', null], ['x2', { x: px - side / 2, y: py - side / 2, w: side, h: side, scale: 2 }], ['x3', { x: px - side / 2, y: py - side / 2, w: side, h: side, scale: 3 }]]) {
+        const res = await detect(await createImageBitmap(renderer.domElement), false, roi);
+        if (res.codes.some((c) => c.text === payload)) hit[key]++;
+      }
+    }
+    rows.push(`${Math.round(d * 100)} cm : image entière ${hit.full}/${trials} · recadrage ×2 ${hit.x2}/${trials} · ×3 ${hit.x3}/${trials}`);
+  }
+  return rows.join('\n');
+};
+
+// Viewing-angle test: sticker at a fixed distance, seen at an exact angle from its normal.
+window.angleTest = async (payload = 'CXR:B60', d = 0.5, angles = [0, 30, 45, 55, 60, 65, 70, 75], trials = 10) => {
+  await ready;
+  const k = STICKERS.findIndex(([p]) => p === payload);
+  const tex = await texture(STICKERS[k][1]);
+  const info = parsePayload(payload), full = info.size * 29 / 21;
+  const rows = [];
+  for (const deg of angles) {
+    const hit = { full: 0, x2: 0 };
+    for (let i = 0; i < trials; i++) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(full, full), new THREE.MeshBasicMaterial({ map: tex }));
+      plane.position.set(0, 0, -d);
+      const spin = Math.random() * Math.PI * 2;
+      plane.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(deg)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), spin));
+      scene.add(plane); plane.updateMatrixWorld(); renderer.render(scene, cam); scene.remove(plane);
+      const side = 3 * F * full / d;
+      for (const [key, roi] of [['full', null], ['x2', { x: W / 2 - side / 2, y: H / 2 - side / 2, w: side, h: side, scale: 2 }]]) {
+        const res = await detect(await createImageBitmap(renderer.domElement), false, roi);
+        if (res.codes.some((c) => c.text === payload)) hit[key]++;
+      }
+    }
+    rows.push(`${deg}° : entière ${hit.full}/${trials} · ×2 ${hit.x2}/${trials}`);
+  }
+  return `${payload} à ${Math.round(d * 100)} cm\n` + rows.join('\n');
+};
+
+document.querySelector('#webcam').onclick = async () => {
+  await ready;
+  const v = document.querySelector('#vid'), out = document.querySelector('#camres');
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } } });
+  v.srcObject = stream; v.hidden = false; await v.play();
+  const loop = async () => {
+    const bmp = await createImageBitmap(v);
+    const w = bmp.width, h = bmp.height;
+    const res = await detect(bmp);
+    const f = w / 2 / Math.tan(THREE.MathUtils.degToRad(35)); // ~70° webcam, rough
+    out.textContent = res.codes.length
+      ? res.codes.map((c) => { const info = parsePayload(c.text); const p = info && solveSquarePoses(c.corners, info.size, { fx: f, fy: f, cx: w / 2, cy: h / 2 })[0]; return `${c.text} ✓${p ? ` ≈ ${(p.t[2] * 100).toFixed(0)} cm` : ''}`; }).join(' · ') + ` (${res.ms.toFixed(0)} ms)`
+      : `aucun QR ChordXR (${res.ms.toFixed(0)} ms)`;
+    requestAnimationFrame(loop);
+  };
+  loop();
+};
+</script>
+</body>
+</html>

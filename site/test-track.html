@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChordXR · simulation du suivi</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }
+  </script>
+  <style> main { max-width: 1100px; } pre { white-space: pre-wrap; background: var(--panel-2); padding: 12px; border-radius: 10px; font-size: .85rem; } #shot { width: 100%; max-width: 640px; border-radius: 10px; } </style>
+</head>
+<body>
+  <main>
+    <section class="settings">
+      <h2>Simulation : tête + caméra passthrough + guitare avec ses 2 stickers → suivi</h2>
+      <p class="muted">Une guitare virtuelle porte les vrais QR. On rend ce que verrait la caméra gauche du Quest depuis la tête (focale, décalage et inclinaison d'usine), on lit les QR avec le worker de l'appli (image entière + recadrage ×2 une image sur deux), on nourrit le tracker et on compare le manche calculé à la vérité, pendant que la guitare bouge.</p>
+      <div class="controls">
+        <button class="small" data-scn="flat">Stickers à plat, guitare inclinée vers soi (mode auto)</button>
+        <button class="small" data-scn="flag">Drapeau sur la tête + tranche du corps (mode étalonné)</button>
+        <button class="small" data-scn="flat-playing">Stickers à plat, position de jeu (cas difficile)</button>
+      </div>
+      <canvas id="shot" width="640" height="480"></canvas>
+      <pre id="out"></pre>
+    </section>
+  </main>
+<script type="module">
+import * as THREE from 'three';
+import { GuitarTracker, cameraToViewer } from './js/tracker.js';
+import { DEFAULTS } from './js/settings.js';
+
+const W = 1280, H = 960, F = 1170 * W / 1728;
+const K = { fx: F, fy: F, cx: W / 2, cy: H / 2 };
+const worker = new Worker(new URL('./js/qr-worker.js', import.meta.url), { type: 'module' });
+let resolveNext = null;
+const ready = new Promise((r) => { worker.onmessage = (e) => { if (e.data.type === 'ready') r(); else if (e.data.type === 'result') resolveNext?.(e.data); }; });
+const detect = (bmp, roi) => new Promise((r) => { resolveNext = r; worker.postMessage({ type: 'frame', id: 1, t: 0, frame: bmp, roi }, [bmp]); });
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H, false); renderer.setPixelRatio(1);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x8a7f74);
+const cam = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(2 * Math.atan(H / 2 / F)), W / H, 0.01, 10);
+cam.matrixAutoUpdate = false;
+
+async function tex(url) {
+  const img = new Image(); img.src = url; await img.decode();
+  const c = document.createElement('canvas'); c.width = c.height = 1160;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, 1160, 1160);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+
+/** Ground-truth guitar frame: playing posture, slowly swaying. tilt = how much the top leans back. */
+function guitarAt(k, tiltDeg, still = false) {
+  const up = new THREE.Vector3(0, 1, 0), fwd = new THREE.Vector3(0, 0, -1), right = new THREE.Vector3(1, 0, 0);
+  if (still) k = 0;
+  const sway = Math.sin(k * 0.15) * 0.03, lift = Math.sin(k * 0.11) * 0.02;
+  const nut = new THREE.Vector3(-0.5 + sway, 1.18 + lift, -0.36);
+  const x = right.clone().addScaledVector(up, -0.3 + Math.sin(k * 0.07) * 0.05).normalize();
+  const t = THREE.MathUtils.degToRad(tiltDeg);
+  // fretboard normal: forward, leaning back towards the player's face by `tilt`
+  const toHead = new THREE.Vector3(0.5, 0.42, 0.36).normalize();
+  const y = fwd.clone().multiplyScalar(Math.cos(t)).addScaledVector(up, Math.sin(t)).lerp(toHead, tiltDeg > 60 ? 0.6 : 0);
+  y.addScaledVector(x, -y.dot(x)).normalize();
+  const z = new THREE.Vector3().crossVectors(x, y);
+  return { nut, x, y, z, m: new THREE.Matrix4().makeBasis(x, y, z).setPosition(nut) };
+}
+
+/** Pose of a sticker from its center and normal given in the guitar frame (+ in-plane twist). */
+function stickerMatrix(G, centerG, normalG, twist) {
+  const c = new THREE.Vector3(...centerG).applyMatrix4(G.m);
+  const n = new THREE.Vector3(...normalG).transformDirection(G.m);
+  const ref = Math.abs(n.dot(G.x)) < 0.9 ? G.x : G.z;
+  const X = ref.clone().addScaledVector(n, -ref.dot(n)).normalize();
+  const Y = new THREE.Vector3().crossVectors(n, X);
+  return new THREE.Matrix4().makeBasis(X, Y, n).multiply(new THREE.Matrix4().makeRotationZ(twist)).setPosition(c);
+}
+
+const SCENARIOS = {
+  // flat stickers, guitar tilted back a lot (e.g. looking at it on the lap): auto mode
+  flat: { tilt: 75, neck: ['cxr-n50.svg', 0.05, (s) => [-s.nutOffset, -s.stringHeight, 0], [0, 1, 0]], body: ['cxr-b60.svg', 0.06, (s) => [s.scaleLength + 0.07, -s.stringHeight, 0], [0, 1, 0]], calibrate: false },
+  // neck QR on a flag facing the player, body QR on the top edge (rim) facing up: calibrated mode
+  flag: { tilt: 25, neck: ['cxr-n50.svg', 0.05, () => [-0.06, 0.035, 0.0], [1, 0.25, 0.35]], body: ['cxr-b60.svg', 0.06, () => [0.40, -0.03, 0.075], [0.1, 0.25, 1]], calibrate: true },
+  // flat stickers in a normal playing posture: expected to fail (grazing angle)
+  'flat-playing': { tilt: 25, neck: ['cxr-n50.svg', 0.05, (s) => [-s.nutOffset, -s.stringHeight, 0], [0, 1, 0]], body: ['cxr-b60.svg', 0.06, (s) => [s.scaleLength + 0.07, -s.stringHeight, 0], [0, 1, 0]], calibrate: false },
+};
+
+async function run(name, opts = {}) {
+  await ready;
+  const S = SCENARIOS[name];
+  const settings = structuredClone(DEFAULTS);
+  settings.latencyMs = 0;
+  if (opts.smoothing) settings.smoothing = opts.smoothing;
+  const [tN, tB] = await Promise.all([tex('stickers/' + S.neck[0]), tex('stickers/' + S.body[0])]);
+  scene.clear();
+  const neck = new THREE.Mesh(new THREE.PlaneGeometry(S.neck[1] * 29 / 21, S.neck[1] * 29 / 21), new THREE.MeshBasicMaterial({ map: tN }));
+  const body = new THREE.Mesh(new THREE.PlaneGeometry(S.body[1] * 29 / 21, S.body[1] * 29 / 21), new THREE.MeshBasicMaterial({ map: tB }));
+  for (const m of [neck, body]) { m.matrixAutoUpdate = false; scene.add(m); }
+  const tracker = new GuitarTracker();
+  tracker.clearCalibration();
+  const lines = [`Scénario « ${name} »`];
+  const shot = document.querySelector('#shot').getContext('2d');
+  let worst = 0, sum = 0, n = 0, seen = { neck: 0, body: 0 }, frames = 70, calibrated = !S.calibrate;
+  for (let k = 0; k < frames; k++) {
+    const G = guitarAt(k, S.tilt, opts.still);
+    neck.matrix.copy(stickerMatrix(G, S.neck[2](settings), S.neck[3], 0.4)); neck.matrixWorldNeedsUpdate = true;
+    body.matrix.copy(stickerMatrix(G, S.body[2](settings), S.body[3], -1.1)); body.matrixWorldNeedsUpdate = true;
+    const head = new THREE.Vector3(0.02 * Math.sin(k), 1.6, 0.02 * Math.cos(k * 0.7));
+    const look = (k % 10 < 5) ? G.nut.clone().addScaledVector(G.x, 0.1) : G.nut.clone().addScaledVector(G.x, 0.45);
+    const viewer = new THREE.Matrix4().lookAt(head, look, new THREE.Vector3(0, 1, 0)).setPosition(head);
+    const camWorld = viewer.clone().multiply(cameraToViewer(settings, 'left'));
+    cam.matrix.copy(camWorld); cam.matrixWorld.copy(camWorld); cam.matrixWorldInverse.copy(camWorld).invert();
+    renderer.render(scene, cam);
+    if (k % 7 === 0) shot.drawImage(renderer.domElement, 0, 0, 640, 480);
+    let roi = null;
+    if (k % 2 === 1) {
+      const a = tracker.neck;
+      if (!a.valid) roi = { x: W * 0.25, y: H * 0.22, w: W * 0.5, h: H * 0.5, scale: 2 };
+      else {
+        const p = a.pos.clone().applyMatrix4(camWorld.clone().invert());
+        const z = -p.z, u = K.fx * p.x / z + K.cx, v = -K.fy * p.y / z + K.cy, side = Math.max(220, 3.2 * K.fx * a.size * 29 / 21 / z);
+        roi = { x: u - side / 2, y: v - side / 2, w: side, h: side, scale: side > 640 ? 1 : 2 };
+      }
+    }
+    const res = await detect(await createImageBitmap(renderer.domElement), roi);
+    for (const c of res.codes) { if (c.text.includes(':N')) seen.neck++; if (c.text.includes(':B')) seen.body++; }
+    tracker.addDetections(res.codes, K, viewer, settings, 'left', k * 66);
+    // calibrated scenario: the user touches nut / bridge / low E at fret 12 once (perfect touches here)
+    if (!calibrated && tracker.neck.valid && tracker.body.valid && tracker.linkCount >= 4) {
+      const P = (x, z) => new THREE.Vector3(x, 0, z).applyMatrix4(G.m);
+      calibrated = tracker.calibrate(P(0, 0), P(settings.scaleLength, 0), P(settings.scaleLength / 2, 0.022), settings);
+      lines.push(`img ${k}: étalonnage 3 points enregistré`);
+    }
+    if (tracker.hasGuitar && calibrated) {
+      const p12 = (m) => new THREE.Vector3(settings.scaleLength / 2, 0, 0.022).applyMatrix4(m);
+      const pNut = new THREE.Vector3().setFromMatrixPosition(tracker.guitar);
+      const e12 = p12(tracker.guitar).distanceTo(p12(G.m)) * 1000, eNut = pNut.distanceTo(G.nut) * 1000;
+      const ez = new THREE.Vector3().setFromMatrixColumn(tracker.guitar, 2);
+      if (k >= 25) { worst = Math.max(worst, e12); sum += e12; n++; }
+      if (k % 5 === 0 || k === frames - 1) lines.push(`img ${String(k).padStart(2)} ${roi ? '(×2)' : '     '} QR: ${res.codes.map((c) => c.text).join(',') || '-'} · sillet ${eNut.toFixed(1)} mm · case 12/Mi grave ${e12.toFixed(1)} mm · côté Mi grave ${ez.dot(G.z) > 0 ? 'ok' : 'INVERSÉ'}`);
+    } else if (k % 5 === 0) lines.push(`img ${String(k).padStart(2)} ${roi ? '(×2)' : '     '} QR: ${res.codes.map((c) => c.text).join(',') || '-'} (pas encore calé)`);
+    document.querySelector('#out').textContent = lines.join('\n');
+  }
+  const viewAngle = (m) => THREE.MathUtils.radToDeg(new THREE.Vector3().setFromMatrixColumn(m, 2).angleTo(new THREE.Vector3(0, 1.6, 0).sub(new THREE.Vector3().setFromMatrixPosition(m))));
+  const summary = `Angle de vue (normale ↔ yeux) : manche ${viewAngle(neck.matrix).toFixed(0)}°, corps ${viewAngle(body.matrix).toFixed(0)}°. Détections : manche ${seen.neck}/${frames}, corps ${seen.body}/${frames}. ` +
+    (n ? `Erreur à la case 12 (Mi grave), guitare en mouvement : moyenne ${(sum / n).toFixed(1)} mm, pire ${worst.toFixed(1)} mm.` : 'Manche jamais calé.');
+  lines.push('', summary);
+  document.querySelector('#out').textContent = lines.join('\n');
+  return { summary, mean: n ? sum / n : null, worst, seen };
+}
+window.runScenario = run;
+document.querySelectorAll('[data-scn]').forEach((b) => { b.onclick = () => run(b.dataset.scn); });
+</script>
+</body>
+</html>

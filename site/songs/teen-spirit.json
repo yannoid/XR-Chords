@@ -1,0 +1,61 @@
+{
+  "format": "chordxr-song/1",
+  "id": "teen-spirit",
+  "title": "Smells Like Teen Spirit",
+  "artist": "Nirvana",
+  "arrangement": "Riff principal simplifié, accords de puissance à 3 cordes, croches",
+  "bpm": 117,
+  "timeSignature": [4, 4],
+  "tuning": ["E2", "A2", "D3", "G3", "B3", "E4"],
+  "notes": "Cordes numérotées comme sur une tablature : 1 = Mi aigu, 6 = Mi grave. Doigts : 1 index, 2 majeur, 3 annulaire, 4 auriculaire. 'x' = coup étouffé.",
+  "shapes": {
+    "F5":  [{ "s": 6, "f": 1, "finger": 1 }, { "s": 5, "f": 3, "finger": 3 }, { "s": 4, "f": 3, "finger": 4 }],
+    "Bb5": [{ "s": 5, "f": 1, "finger": 1 }, { "s": 4, "f": 3, "finger": 3 }, { "s": 3, "f": 3, "finger": 4 }],
+    "Ab5": [{ "s": 6, "f": 4, "finger": 1 }, { "s": 5, "f": 6, "finger": 3 }, { "s": 4, "f": 6, "finger": 4 }],
+    "Db5": [{ "s": 5, "f": 4, "finger": 1 }, { "s": 4, "f": 6, "finger": 3 }, { "s": 3, "f": 6, "finger": 4 }]
+  },
+  "sections": [
+    {
+      "name": "Intro (clair)",
+      "tone": "clean",
+      "repeat": 2,
+      "bars": [
+        "F5/8 F5/8 x/8 x/8 Bb5/8 Bb5/8 Bb5/8 Bb5/8",
+        "Ab5/8 Ab5/8 x/8 x/8 Db5/8 Db5/8 Db5/8 Db5/8"
+      ]
+    },
+    {
+      "name": "Riff (saturé)",
+      "tone": "drive",
+      "repeat": 2,
+      "bars": [
+        "F5/8 F5/8 x/8 x/8 Bb5/8 Bb5/8 Bb5/8 Bb5/8",
+        "Ab5/8 Ab5/8 x/8 x/8 Db5/8 Db5/8 Db5/8 Db5/8"
+      ]
+    },
+    {
+      "name": "Couplet (accords tenus)",
+      "tone": "clean",
+      "repeat": 4,
+      "bars": [
+        "F5/2 Bb5/2",
+        "Ab5/2 Db5/2"
+      ]
+    },
+    {
+      "name": "Refrain (saturé)",
+      "tone": "drive",
+      "repeat": 4,
+      "bars": [
+        "F5/8 F5/8 x/8 x/8 Bb5/8 Bb5/8 Bb5/8 Bb5/8",
+        "Ab5/8 Ab5/8 x/8 x/8 Db5/8 Db5/8 Db5/8 Db5/8"
+      ]
+    },
+    {
+      "name": "Fin",
+      "tone": "drive",
+      "repeat": 1,
+      "bars": ["F5/1"]
+    }
+  ]
+}
