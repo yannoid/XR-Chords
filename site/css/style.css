@@ -123,3 +123,9 @@ select { width: 100%; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 22px; }
 footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 0 20px 40px; }
 code { background: var(--panel-2); padding: 1px 6px; border-radius: 6px; }
+
+.tuner-out { margin-top: 12px; display: grid; gap: 10px; max-width: 640px; min-height: 1.5em; }
+.tuner-line { font-size: 1.15rem; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.tuner-gauge { position: relative; height: 34px; border-radius: 8px; background: linear-gradient(90deg, rgba(255,90,90,.25), rgba(255,255,255,.08) 40%, rgba(255,255,255,.08) 60%, rgba(255,90,90,.25)); }
+.tuner-gauge .ok { position: absolute; left: 45%; width: 10%; top: 0; bottom: 0; background: rgba(63,224,143,.35); }
+.tuner-gauge .needle { position: absolute; top: -4px; bottom: -4px; width: 6px; margin-left: -3px; border-radius: 3px; }

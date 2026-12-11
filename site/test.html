@@ -45,7 +45,7 @@ const K = { fx: F, fy: F, cx: W / 2, cy: H / 2 };
 const worker = new Worker(new URL('./js/qr-worker.js', import.meta.url), { type: 'module' });
 let resolveNext = null;
 const ready = new Promise((r) => { worker.onmessage = (e) => { if (e.data.type === 'ready') r(); else if (e.data.type === 'result') resolveNext?.(e.data); else if (e.data.type === 'error') console.error(e.data.message); }; });
-const detect = (bmp, thumb = false, roi = null) => new Promise((r) => { resolveNext = r; worker.postMessage({ type: 'frame', id: 1, t: performance.now(), frame: bmp, thumb, roi }, [bmp]); });
+const detect = (bmp, thumb = false, roi = null, formats = null) => new Promise((r) => { resolveNext = r; worker.postMessage({ type: 'frame', id: 1, t: performance.now(), frame: bmp, thumb, roi, formats }, [bmp]); });
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setSize(W, H, false);
@@ -165,6 +165,116 @@ window.angleTest = async (payload = 'CXR:B60', d = 0.5, angles = [0, 30, 45, 55,
     rows.push(`${deg}° : entière ${hit.full}/${trials} · ×2 ${hit.x2}/${trials}`);
   }
   return `${payload} à ${Math.round(d * 100)} cm\n` + rows.join('\n');
+};
+
+// Niimbot 50 x 30 label (QR 26.28 mm): detection rate vs distance and viewing angle, full frame + x2 crop.
+window.labelTest = async (dists = [0.35, 0.45, 0.55, 0.65], angles = [0, 30, 45, 55, 65], trials = 8) => {
+  await ready;
+  if (!window.qrcode) await new Promise((r) => { const s = document.createElement('script'); s.src = 'vendor/qrcode-generator/qrcode.js'; s.onload = r; document.head.appendChild(s); });
+  const qr = window.qrcode(1, 'H'); qr.addData('CXR:B26.28', 'Alphanumeric'); qr.make();
+  const c = document.createElement('canvas'); c.width = 800; c.height = 480;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 800, 480); g.fillStyle = '#000';
+  for (let r = 0; r < 21; r++) for (let k = 0; k < 21; k++) if (qr.isDark(r, k)) g.fillRect(44 + k * 20, 30 + r * 20, 20, 20);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const qx = ((44 + 210) / 800 - 0.5) * 0.05;
+  const out = [];
+  for (const d of dists) {
+    const row = [];
+    for (const deg of angles) {
+      let hit = 0;
+      for (let i = 0; i < trials; i++) {
+        const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.03), new THREE.MeshBasicMaterial({ map: tex }));
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(deg))
+          .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.random() * 6.28));
+        plane.quaternion.copy(q);
+        plane.position.set(0, 0, -d).sub(new THREE.Vector3(qx, 0, 0).applyQuaternion(q));
+        scene.add(plane); plane.updateMatrixWorld(); renderer.render(scene, cam); scene.remove(plane);
+        const side = 3 * F * 0.03 / d;
+        let ok = false;
+        for (const roi of [null, { x: W / 2 - side / 2, y: H / 2 - side / 2, w: side, h: side, scale: 2 }]) {
+          const res = await detect(await createImageBitmap(renderer.domElement), false, roi);
+          if (res.codes.length) { ok = true; break; }
+        }
+        if (ok) hit++;
+      }
+      row.push(`${deg}°:${hit}/${trials}`);
+    }
+    out.push(`${Math.round(d * 100)} cm  ${row.join('  ')}`);
+  }
+  return out.join('\n');
+};
+
+
+// Same test for any module matrix (e.g. Micro QR) on a 50 x 30 label: modules of `dots` printer dots.
+window.MICRO = {"M1": {"data": "12615", "version": "M1", "size": 11, "rows": ["11111110101", "10000010111", "10111010100", "10111010001", "10111010110", "10000010010", "11111110100", "00000000011", "11001110011", "01011011000", "10001101111"]}, "M2": {"data": "B26", "version": "M2-M", "size": 13, "rows": ["1111111010101", "1000001001110", "1011101010111", "1011101001001", "1011101010001", "1000001000101", "1111111001101", "0000000011111", "1110100010100", "0110110101101", "1101101111001", "0000000011011", "1111110100100"]}, "M2L": {"data": "12603", "version": "M2-M", "size": 13, "rows": ["1111111010101", "1000001000001", "1011101001101", "1011101011110", "1011101000001", "1000001000001", "1111111011101", "0000000000001", "1110001011110", "0101101011001", "1101011100111", "0010001000011", "1110100101101"]}};
+window.matrixTest = async (rows, dots, formats, dists = [0.35, 0.45, 0.55, 0.65], angles = [0, 30, 45, 55, 65], trials = 8) => {
+  await ready;
+  const n = rows.length, px = 2; // 2 canvas px per printer dot
+  const c = document.createElement('canvas'); c.width = 400 * px; c.height = 240 * px;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
+  const d = dots * px, ox = 12 * px + d, oy = (c.height - n * d) / 2;
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (rows[r][k] === '1') g.fillRect(ox + k * d, oy + r * d, d, d);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const qx = ((ox + n * d / 2) / c.width - 0.5) * 0.05;
+  const out = [`${n}x${n}, module ${(dots / 7.992).toFixed(2)} mm, code ${(n * dots / 7.992).toFixed(1)} mm`];
+  for (const dist of dists) {
+    const row = [];
+    for (const deg of angles) {
+      let hit = 0;
+      for (let i = 0; i < trials; i++) {
+        const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.03), new THREE.MeshBasicMaterial({ map: tex }));
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(deg))
+          .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.random() * 6.28));
+        plane.quaternion.copy(q);
+        plane.position.set(0, 0, -dist).sub(new THREE.Vector3(qx, 0, 0).applyQuaternion(q));
+        scene.add(plane); plane.updateMatrixWorld(); renderer.render(scene, cam); scene.remove(plane);
+        const side = 3 * F * 0.03 / dist;
+        let ok = false;
+        for (const roi of [null, { x: W / 2 - side / 2, y: H / 2 - side / 2, w: side, h: side, scale: 2 }]) {
+          const res = await detect(await createImageBitmap(renderer.domElement), false, roi, formats);
+          if (res.codes.length) { ok = true; break; }
+        }
+        if (ok) hit++;
+      }
+      row.push(`${deg}°:${hit}/${trials}`);
+    }
+    out.push(`${Math.round(dist * 100)} cm  ${row.join('  ')}`);
+  }
+  return out.join('\n');
+};
+
+// Pose accuracy for a matrix code on the 50 x 30 label (size of the code itself in meters).
+window.matrixPoseTest = async (rows, dots, formats, trials = 30) => {
+  await ready;
+  const n = rows.length, px = 2;
+  const c = document.createElement('canvas'); c.width = 400 * px; c.height = 240 * px;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#000';
+  const d = dots * px, ox = 12 * px + d, oy = (c.height - n * d) / 2;
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (rows[r][k] === '1') g.fillRect(ox + k * d, oy + r * d, d, d);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const qx = ((ox + n * d / 2) / c.width - 0.5) * 0.05, size = n * dots / 7.992 / 1000;
+  let found = 0, sp = 0, sa = 0;
+  for (let i = 0; i < trials; i++) {
+    const dist = 0.35 + Math.random() * 0.25, deg = Math.random() * 60;
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.03), new THREE.MeshBasicMaterial({ map: tex }));
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, 0).normalize(), THREE.MathUtils.degToRad(deg))
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.random() * 6.28));
+    const center = new THREE.Vector3((Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.15, -dist);
+    plane.quaternion.copy(q); plane.position.copy(center).sub(new THREE.Vector3(qx, 0, 0).applyQuaternion(q));
+    scene.add(plane); plane.updateMatrixWorld(); renderer.render(scene, cam); scene.remove(plane);
+    const res = await detect(await createImageBitmap(renderer.domElement), false, null, formats);
+    const code = res.codes[0]; if (!code) continue;
+    found++;
+    const nTrue = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const gl = solveSquarePoses(code.corners, size, K).map((p) => new THREE.Matrix4().fromArray(poseToGLMatrix(p)));
+    const pick = gl.reduce((a, b) => new THREE.Vector3().setFromMatrixColumn(b, 2).dot(nTrue) > new THREE.Vector3().setFromMatrixColumn(a, 2).dot(nTrue) ? b : a);
+    sp += new THREE.Vector3().setFromMatrixPosition(pick).distanceTo(center) * 1000;
+    sa += THREE.MathUtils.radToDeg(new THREE.Vector3().setFromMatrixColumn(pick, 2).normalize().angleTo(nTrue));
+    // in-plane axis check: the code's X axis must match the label's X axis
+    const xs = new THREE.Vector3().setFromMatrixColumn(pick, 0).normalize().dot(new THREE.Vector3(1, 0, 0).applyQuaternion(q));
+    if (xs < 0.95) console.warn('axe X du code décalé', xs.toFixed(2));
+  }
+  return `${n}x${n} : lus ${found}/${trials} · position ${(sp / Math.max(1, found)).toFixed(1)} mm · normale ${(sa / Math.max(1, found)).toFixed(1)}°`;
 };
 
 document.querySelector('#webcam').onclick = async () => {

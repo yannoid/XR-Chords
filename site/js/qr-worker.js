@@ -13,7 +13,7 @@ const ready = prepareZXingModule({
 );
 
 const options = {
-  formats: ['QRCode'],
+  formats: ['QRCode', 'MicroQRCode'],
   tryHarder: true,
   tryRotate: false,
   tryInvert: false,
@@ -55,10 +55,11 @@ self.onmessage = async (ev) => {
   let codes = [];
   try {
     const img = ctx.getImageData(0, 0, cw, ch);
-    const results = await readBarcodes(img, options);
+    const results = await readBarcodes(img, msg.formats ? { ...options, formats: msg.formats } : options);
     const back = roi ? (p) => ({ x: p.x / roi.scale + roi.x, y: p.y / roi.scale + roi.y }) : (p) => ({ x: p.x, y: p.y });
     codes = results.filter((r) => r.isValid).map((r) => ({
       text: r.text,
+      format: r.format,
       corners: [r.position.topLeft, r.position.topRight, r.position.bottomRight, r.position.bottomLeft].map(back),
     }));
   } catch (e) {

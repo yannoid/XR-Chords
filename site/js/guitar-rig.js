@@ -96,13 +96,19 @@ export class GuitarRig {
 
     // Strings
     this.stringsGroup = new THREE.Group();
+    this.stringMeshes = {};
     for (let s = 1; s <= 6; s++) {
       const mat = new THREE.MeshBasicMaterial({ color: STRING_COLORS[s], transparent: true, opacity: 0.45, depthWrite: false });
       const a = new THREE.Vector3(0, 0, this.stringZ(s, 0));
       const b = new THREE.Vector3(this.L, 0, this.stringZ(s, this.L));
-      this.stringsGroup.add(segment(a, b, 0.0011 + (s - 1) * 0.00012, mat));
+      const m = segment(a, b, 0.0011 + (s - 1) * 0.00012, mat);
+      m.userData.baseScale = m.scale.clone();
+      this.stringMeshes[s] = m;
+      this.stringsGroup.add(m);
     }
+    this._showStrings = settings.showStrings;
     this.stringsGroup.visible = settings.showStrings;
+    this.setTunerString(this._tunerString ?? null);
     S.add(this.stringsGroup);
 
     // Color legend at the nut (short bright strokes pointing to the headstock)
@@ -142,7 +148,21 @@ export class GuitarRig {
     this.root.add(this.virtualGuitar);
   }
 
-  setShowStrings(v) { if (this.stringsGroup) this.stringsGroup.visible = v; }
+  setShowStrings(v) { this._showStrings = v; if (this.stringsGroup) this.stringsGroup.visible = v || this._tunerString != null; }
+
+  /** Tuner: light up the string being tuned (null = normal display). */
+  setTunerString(s) {
+    if (s === this._tunerString && this._tunerApplied) return;
+    this._tunerString = s; this._tunerApplied = true;
+    if (!this.stringMeshes) return;
+    for (const [k, m] of Object.entries(this.stringMeshes)) {
+      const on = s != null && +k === s;
+      m.material.opacity = s == null ? 0.45 : on ? 1 : 0.12;
+      m.scale.copy(m.userData.baseScale);
+      if (on) { m.scale.x *= 3; m.scale.z *= 3; }
+    }
+    this.stringsGroup.visible = this._showStrings || s != null;
+  }
 
   _makeVirtualGuitar() {
     const g = new THREE.Group();
@@ -227,7 +247,8 @@ export class GuitarRig {
     g.fillStyle = '#fff'; g.font = 'bold 64px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(name, W / 2, 50);
     const frets = shape.map((n) => n.f).filter((f) => f > 0);
-    const first = Math.max(1, Math.min(...frets));
+    // open position chords are drawn from the nut; higher shapes from their lowest fret
+    const first = Math.max(...frets) <= 4 ? 1 : Math.min(...frets);
     const rows = Math.max(4, Math.max(...frets) - first + 1);
     const x0 = 48, x1 = W - 48, y0 = 100, y1 = H - 34;
     const sx = (x1 - x0) / 5, sy = (y1 - y0) / rows;
@@ -311,6 +332,16 @@ export class GuitarRig {
           mat.color.setHex(0x9aa0a6);
           mat.opacity = 0.85 * fade;
           if (crossed(n.t)) this._flash(x, (z0 + z1) / 2, 0xcccccc);
+        } else if (n.f === 0 && n.chord) {
+          // open string inside a chord: short head falling on the nut lane, onto the color legend
+          const x = -0.016, z = this.stringZ(n.s, 0);
+          const headLen = Math.max(0.012, Math.min(0.04, y1 - y0));
+          m.position.set(x, y0 + headLen / 2, z);
+          m.scale.set(0.012, headLen, 0.0075);
+          mat.color.setHex(STRING_COLORS[n.s]);
+          if (active) mat.color.lerp(new THREE.Color(0xffffff), 0.35);
+          mat.opacity = (active ? 1 : 0.95) * fade;
+          if (crossed(n.t)) this._flash(x, z, STRING_COLORS[n.s]);
         } else if (n.f === 0) {
           const z = this.stringZ(n.s, lastX / 2);
           m.position.set(lastX / 2 + 0.005, y0 + 0.004, z);
@@ -359,7 +390,7 @@ export class GuitarRig {
         const current = t >= c.t;
         let minF = 99;
         // stack finger numbers a little higher for each string so neighbours never overlap
-        const order = [...c.shape].sort((a, b) => b.s - a.s);
+        const order = c.shape.filter((n) => n.f > 0).sort((a, b) => b.s - a.s);
         order.forEach((n, k) => {
           if (gi >= this.ghosts.length) return;
           const g = this.ghosts[gi++];

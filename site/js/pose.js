@@ -195,8 +195,15 @@ export function poseToGLMatrix(pose) {
  * for label printers whose dot pitch gives sizes like 26.25 mm).
  *   "CXR:N40" -> { role: 'neck', size: 0.040 }     "CXR:B26.25" -> { role: 'body', size: 0.02625 }
  */
-export function parsePayload(text) {
-  const m = /^CXR:([NB])(\d{1,3}(?:\.\d{1,2})?)$/.exec((text || '').trim().toUpperCase());
+export function parsePayload(text, format) {
+  const t = (text || '').trim().toUpperCase();
+  // Micro QR M1 label (11 x 11 modules, the most readable on a small label): 5 digits = code
+  // edge in hundredths of a millimeter, e.g. "02477" -> 24.77 mm. Always the body sticker.
+  if (/^\d{5}$/.test(t) && (!format || /micro/i.test(format))) {
+    const mm = parseInt(t, 10) / 100;
+    return mm >= 5 && mm <= 500 ? { role: 'body', size: mm / 1000 } : null;
+  }
+  const m = /^CXR:([NB])(\d{1,3}(?:\.\d{1,2})?)$/.exec(t);
   if (!m) return null;
   const mm = parseFloat(m[2]);
   if (!(mm >= 5 && mm <= 500)) return null;

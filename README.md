@@ -2,53 +2,49 @@
 
 **print QRCodes, load a song, aim your guitar**
 
-Prototype WebXR (réalité mixte, Meta Quest 3 / 3S, navigateur du Quest) pour apprendre la guitare : deux QR codes collés sur la guitare servent d'ancres, le manche virtuel se cale tout seul sur la vraie guitare et la tablature défile dessus.
+Prototype WebXR (réalité mixte, Meta Quest 3 / 3S, navigateur du Quest) pour apprendre la guitare : un seul sticker collé sur la guitare sert d'ancre, le manche virtuel se cale tout seul sur la vraie guitare et la tablature défile dessus.
 
 En ligne : https://chordxr.replics.fr
 
 ## Ce que fait le prototype
 
-- **Ancrage automatique par QR codes.** Le navigateur du Quest donne accès aux caméras passthrough par `getUserMedia` (pas par le module WebXR `camera-access`, qu'il n'implémente pas). Un Web Worker lit les QR avec zxing-cpp (WebAssembly). La pose 3D de chaque QR est calculée à partir de ses 4 coins (homographie, puis Gauss-Newton), avec le modèle d'usine de la caméra du Quest, et ramenée dans le monde WebXR avec la pose de la tête au moment de la prise de vue.
-- **Deux ancres** : `CXR:N..` (manche) et `CXR:B..` (corps), la taille imprimée du code en mm étant écrite dedans (décimales permises : `CXR:N26.28`). À chaque nouvelle détection, l'ancre se recale par un *lerp* adaptatif : lent pour les petits écarts (anti-tremblement), rapide quand la guitare bouge vraiment. Quand un seul QR est visible, l'autre suit grâce au lien rigide appris entre les deux.
-- **Mécanique de jeu** (inspirée des applis de guitare en MR) : un rail noir monte de chaque frette, les notes colorées par corde descendent le rail de la case à jouer et touchent le manche au moment de jouer, avec une traînée pour les notes tenues. Une barre longue indique une corde à vide, une barre grise un coup étouffé. On voit aussi les numéros de case, la légende des couleurs au sillet, des cercles et étincelles à l'impact, et les **doigtés** : pastilles numérotées sur le manche, plus une carte d'accord (diagramme) à côté de la main avec l'accord suivant en aperçu.
-- **Lecteur** : vitesse 50 à 150 %, boucle, décompte de 4 temps, métronome, guide audio synthétisé (cordes pincées Karplus-Strong, saturation sur les parties « saturé »). Aucun enregistrement musical.
-- **Morceau par défaut** : Nirvana, *Smells Like Teen Spirit*, riff principal simplifié en accords de puissance (F5, Bb5, Ab5, Db5), sans paroles. Format `chordxr-song/1` en JSON lisible, prêt pour un futur chargeur de tablatures.
-- **Menu XR** à la manette ou en pinçant les doigts : lecture, vitesse, options, « Placer devant moi » (guitare virtuelle pour tester sans QR), étalonnage, réglages fins (retard caméra, focale, inclinaison, sillet, hauteur des cordes, diapason, lissage), vignette caméra avec les QR détectés.
-- Bouton **Entrer en WebXR** sur la page d'accueil, qui redevient « Relancer l'expérience » en fin de session. Sur un ordinateur ou un téléphone, la page affiche un QR code de son adresse à ouvrir dans le casque.
-- **Stickers** sur https://chordxr.replics.fr/stickers/ : étiquettes pour imprimante thermique Niimbot. Sur une 50 × 30 mm en 203 dpi, le QR fait 26,28 mm (modules de 10 points), le maximum pour un carré, avec environ 58 cm de portée mesurée.
-
-## La découverte importante : l'angle de vue
-
-Les mesures (page `test.html`, QR rendus en 3D avec le modèle de caméra du Quest) montrent que zxing lit les codes de façon fiable **jusqu'à ~55° d'angle de vue**, puis la détection s'effondre. Or, en position de jeu, on regarde le manche « en enfilade » : un sticker collé à plat sur la tête ou sur la table est vu à 75-98° depuis les yeux, presque par la tranche. D'où deux façons de poser les QR :
-
-| Mode | Placement | Réglage |
-|---|---|---|
-| **Tranche (par défaut)** | Les deux QR sur la **tranche côté Mi grave** (manche et corps), tournés vers les yeux : vus presque tout le temps | Une seule fois : dès que les deux QR sont vus, l'étalonnage se lance, on touche avec la manette le sillet, le chevalet et le Mi grave à la case 12. C'est mémorisé, ensuite tout est automatique |
-| À plat | Les deux QR à plat, centrés sur l'axe des cordes : tête près du sillet, table après le chevalet | Aucun (distance QR → sillet : 35 mm par défaut). Marche quand la guitare est inclinée vers soi |
+- **Un seul sticker, aucun réglage.** L'étiquette « CORPS » se colle à plat sur la table, côté Mi grave, juste à côté de la fin de la touche (centre au niveau de la case 20). Dans le casque, on vise le code, c'est tout. Le manche virtuel se déduit de la pose du code et de la géométrie de la guitare (préréglage Les Paul : 628 mm, manche incliné de 4°, cordes à 14 mm au-dessus de la table ; ou Strat/Tele). Les valeurs viennent d'une photo de la guitare réelle.
+- **De plus en plus précis.** Tant que la guitare ne bouge pas, chaque détection est moyennée avec un poids 1/(n+1). Quand elle bouge vraiment, l'historique est oublié et le suivi repart vite. Une mesure isolée aberrante est ignorée, sauf si les suivantes la confirment.
+- **Sens de collage deviné.** Les cordes sont du côté opposé aux yeux et la tête de la guitare du côté de la main qui tient le manche. L'étiquette peut donc être collée dans n'importe lequel de ses 4 sens. Guitare de droitier : la corde rouge (Mi grave) est côté joueur.
+- **Ambiguïté levée par la physique.** Un petit code plat vu de loin admet deux inclinaisons symétriques. Une table de guitare vue d'en haut ne regarde jamais le sol : on garde la solution dont la normale pointe vers le haut.
+- **Micro QR.** Sur une étiquette Niimbot 50 × 30, un Micro QR M1 (11 × 11 modules de 2,25 mm, contenu `02477` = 24,77 mm) remplace le QR classique (21 × 21 modules de 1,25 mm). Mesuré : lu à tous les essais jusqu'à 55 cm même vu à 65°, alors que le QR classique ne passe plus au-delà de 45°. Les anciennes étiquettes `CXR:B…` restent reconnues.
+- **Caméra.** Le navigateur du Quest donne les caméras passthrough par `getUserMedia`. zxing-cpp (WebAssembly) lit le code dans un Web Worker : image entière en alternance avec des recadrages agrandis ×2, qui balaient l'image pendant la recherche puis suivent le code une fois trouvé.
+- **Mécanique de jeu** : un rail monte de chaque frette ; les notes, colorées par corde, y descendent et touchent le manche au moment de jouer, avec une traînée pour les notes tenues. Les cordes à vide d'un accord tombent sur la légende de couleur au sillet. Pastilles numérotées pour le doigté et carte d'accord à côté de la main, accord suivant en aperçu. Vitesse de 50 à 150 %, boucle, décompte, métronome, guide audio synthétisé et accordé au dixième de cent près.
+- **Morceaux** : *Knockin' on Heaven's Door* (accords ouverts G D Am C, accordage standard, par défaut) et le riff de *Smells Like Teen Spirit*. Pas de paroles, pas d'enregistrement.
+- **Accordeur** : micro, détection YIN (précise à 0,2 cent sur des sons connus), corde la plus proche de l'accordage standard, aiguille et consigne « serre / desserre ». Sur la page et dans le casque, où la corde s'allume sur le manche.
+- **Menu XR minimal** : statut du code, morceau, lecture, vitesse, boucle, accordeur, guide audio, métronome, étincelles, guitare de test.
+- Sur PC, la page affiche un QR de son adresse à ouvrir dans le casque. Déploiement automatique à chaque push sur `main` (webhook GitHub vers Coolify).
 
 ## Mesures (simulation dans le navigateur, sans casque)
 
-- Pose d'un QR seul : erreur moyenne de position 1,9 mm et d'orientation 1,4°, 11 ms de décodage sur PC (autotest `test.html`, 33/40 détectés, les ratés étant les petits codes lointains ou très inclinés).
-- **Recadrage ×2** autour de la position prévue du QR manche (une image sur deux) : à 90 cm, le QR de 40 mm passe de 1/12 à 12/12 détections ; celui de 50 mm reste lu jusqu'à 110 cm.
-- Suivi complet (`test-track.html`, tête + caméra gauche + guitare qui bouge) : guitare immobile, erreur de 2 à 3 mm à la case 12 ; guitare en mouvement, 5,5 mm en moyenne en mode drapeaux étalonné. Stickers à plat en position de jeu : 0 détection (angle 98°).
-- La session WebXR a aussi été lancée dans l'émulateur IWER de Meta (`?emulate`).
+`test-track.html` rend la guitare et l'étiquette vues par la caméra gauche du Quest, avec le code de l'appli (worker, recadrages, tracker). Avec le sticker à ~60 cm vu à 58° :
+- guitare immobile : erreur de 1,7 à 3,9 mm sur le Mi grave à la case 12, quel que soit le sens de collage ;
+- guitare en mouvement : 7,6 mm en moyenne ;
+- corde rouge du côté du joueur dans 100 % des cas.
 
-**Pas encore validé sur un vrai Quest** : latence réelle de la caméra, intrinsèques exactes de chaque casque (les réglages fins sont là pour ça), performance du décodage sur le processeur du casque.
+**Pas encore validé sur un vrai Quest** : latence réelle de la caméra, intrinsèques exactes du casque, décodage sur le processeur du casque, inclinaison réelle du manche de ta guitare. Si le manche virtuel tombe à côté du vrai, la rubrique « Géométrie » de la page d'accueil permet de corriger les mesures.
 
 ## Organisation
 
 ```
 site/
   index.html          accueil, bouton Entrer en WebXR, aperçu 3D sur PC
-  stickers/index.html étiquettes Niimbot (50 × 30 mm…) : PNG au format exact, QR maximal, relu par zxing
-  stickers/a4.html    planche A4 de QR (à plat, drapeaux, grand format)
-  test.html           autotest détection + pose, portée, angle, webcam
-  test-track.html     simulation complète du suivi
+  stickers/index.html étiquette Niimbot 50 × 30 (Micro QR M1) : PNG au format exact, relu par zxing
+  stickers/a4.html    planche A4 (QR corps 60 et 80 mm)
+  test.html           autotest détection + pose, portée, angle, Micro QR, webcam
+  test-track.html     simulation complète du suivi (4 sens de collage, mouvement)
   js/main.js          orchestration : session XR, boucle, menus
   js/camera.js        caméra passthrough (getUserMedia), pompe d'images, historique de pose de tête
   js/qr-worker.js     détection zxing (image entière ou recadrage agrandi)
   js/pose.js          pose d'un carré : homographie + Gauss-Newton + 2e solution d'ambiguïté
-  js/tracker.js       ancres, lerp adaptatif, lien rigide, repère guitare, étalonnage
+  js/tracker.js       un seul sticker : filtre qui s'affine, sens de collage, repère guitare
+  js/roi.js           où chercher dans l'image (image entière / recadrages ×2)
+  js/tuner.js         accordeur (YIN)
   js/guitar-rig.js    rendu three.js : manche, rails, notes, doigtés, effets
   js/song.js          format chordxr-song/1, compilateur, horloge de lecture
   js/audio.js         guide audio synthétisé
@@ -76,4 +72,5 @@ Pour tester la session XR sur PC : `http://localhost:3000/?emulate`.
 
 - Chargeur de tablatures (Guitar Pro / AlphaTex via alphaTab, MusicXML) et playlists libres.
 - Suivi des doigts par hand-tracking pour valider les notes jouées, et affiner l'ancrage.
-- Si la portée des QR ne suffit pas sur le vrai casque : marqueurs ArUco/AprilTag (moins de cases, plus grosses), ou les deux caméras en stéréo.
+- Affiner automatiquement l'inclinaison du manche et la position du sticker à partir des frettes vues par la caméra ou des doigts suivis par le casque.
+- Si la portée ne suffit pas sur le vrai casque : marqueurs ArUco/AprilTag 4×4 (cases encore plus grosses), ou les deux caméras en stéréo.

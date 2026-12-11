@@ -1,0 +1,47 @@
+{
+  "format": "chordxr-song/1",
+  "id": "knockin",
+  "title": "Knockin' on Heaven's Door",
+  "artist": "Bob Dylan",
+  "arrangement": "Accords ouverts G, D, Am, C · accordage standard, sans capodastre",
+  "bpm": 69,
+  "timeSignature": [4, 4],
+  "tuning": ["E2", "A2", "D3", "G3", "B3", "E4"],
+  "notes": "Cordes numérotées comme sur une tablature : 1 = Mi aigu, 6 = Mi grave. Doigts : 1 index, 2 majeur, 3 annulaire, 4 auriculaire. Les cordes non listées dans un accord ne sont pas jouées.",
+  "shapes": {
+    "G":  [{ "s": 6, "f": 3, "finger": 2 }, { "s": 5, "f": 2, "finger": 1 }, { "s": 4, "f": 0 }, { "s": 3, "f": 0 }, { "s": 2, "f": 0 }, { "s": 1, "f": 3, "finger": 3 }],
+    "D":  [{ "s": 4, "f": 0 }, { "s": 3, "f": 2, "finger": 1 }, { "s": 2, "f": 3, "finger": 3 }, { "s": 1, "f": 2, "finger": 2 }],
+    "Am": [{ "s": 5, "f": 0 }, { "s": 4, "f": 2, "finger": 2 }, { "s": 3, "f": 2, "finger": 3 }, { "s": 2, "f": 1, "finger": 1 }, { "s": 1, "f": 0 }],
+    "C":  [{ "s": 5, "f": 3, "finger": 3 }, { "s": 4, "f": 2, "finger": 2 }, { "s": 3, "f": 0 }, { "s": 2, "f": 1, "finger": 1 }, { "s": 1, "f": 0 }]
+  },
+  "sections": [
+    {
+      "name": "Apprendre les accords (1 coup par mesure)",
+      "repeat": 1,
+      "bars": ["G/1", "D/1", "Am/1", "Am/1", "G/1", "D/1", "C/1", "C/1"]
+    },
+    {
+      "name": "Couplet (4 coups par mesure)",
+      "repeat": 1,
+      "bars": [
+        "G/4 G/4 G/4 G/4", "D/4 D/4 D/4 D/4", "Am/4 Am/4 Am/4 Am/4", "Am/4 Am/4 Am/4 Am/4",
+        "G/4 G/4 G/4 G/4", "D/4 D/4 D/4 D/4", "C/4 C/4 C/4 C/4", "C/4 C/4 C/4 C/4"
+      ]
+    },
+    {
+      "name": "Refrain (rythme : 1, 2 et, et 4 et)",
+      "repeat": 2,
+      "bars": [
+        "G/4 G/8 G/8 -/8 G/8 G/8 G/8", "D/4 D/8 D/8 -/8 D/8 D/8 D/8",
+        "Am/4 Am/8 Am/8 -/8 Am/8 Am/8 Am/8", "Am/4 Am/8 Am/8 -/8 Am/8 Am/8 Am/8",
+        "G/4 G/8 G/8 -/8 G/8 G/8 G/8", "D/4 D/8 D/8 -/8 D/8 D/8 D/8",
+        "C/4 C/8 C/8 -/8 C/8 C/8 C/8", "C/4 C/8 C/8 -/8 C/8 C/8 C/8"
+      ]
+    },
+    {
+      "name": "Fin",
+      "repeat": 1,
+      "bars": ["G/1"]
+    }
+  ]
+}

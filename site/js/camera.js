@@ -18,12 +18,10 @@ export class CameraFeed {
     this.frameId = 0;
     this.onResult = null;         // (result) => void
     this.roiProvider = null;      // () => { x, y, w, h, scale } | null
-    this.latestThumb = null;
     this.stats = { framesIn: 0, detections: 0, lastMs: 0, fps: 0, decodeHz: 0 };
     this._fpsWindow = [];
     this._video = null;
     this._reader = null;
-    this._lastThumbT = 0;
   }
 
   /** Asks for the camera. Must be called from a user gesture the first time. */
@@ -95,7 +93,6 @@ export class CameraFeed {
         this._fpsWindow.push(now);
         while (this._fpsWindow.length && now - this._fpsWindow[0] > 2000) this._fpsWindow.shift();
         this.stats.decodeHz = this._fpsWindow.length / 2;
-        if (m.thumb) { this.latestThumb?.close?.(); this.latestThumb = m.thumb; }
         this.onResult?.(m);
       }
     };
@@ -103,13 +100,10 @@ export class CameraFeed {
 
   _send(frame, t) {
     this.frameId++;
-    // Every other frame: an upscaled crop around where the small neck sticker should be
-    // (measured: x2 crop reads a 40 mm code at 90 cm where the full frame fails).
-    const roi = this.frameId % 2 === 0 ? (this.roiProvider?.() || null) : null;
-    const thumb = !roi && t - this._lastThumbT > 400;
-    if (thumb) this._lastThumbT = t;
+    // Full frame or an upscaled crop, decided by the app (see roi.js).
+    const roi = this.roiProvider?.(this.frameId) || null;
     this.busy = true;
-    this.worker.postMessage({ type: 'frame', id: this.frameId, t, frame, thumb, roi }, [frame]);
+    this.worker.postMessage({ type: 'frame', id: this.frameId, t, frame, roi }, [frame]);
   }
 
   _startPump() {

@@ -37,7 +37,11 @@ export function compileSong(song) {
           const [what, dur] = tok.split('/');
           const d = parseDuration(dur || '4');
           const t = tBeats * beat, ds = d * beat;
-          if (what === '-') { /* rest */ }
+          if (what === '-') {
+            // the fretting hand stays on the chord during a rest
+            const prev = chords[chords.length - 1];
+            if (prev && Math.abs(prev.t + prev.d - t) < 1e-6) prev.d += ds;
+          }
           else if (what === 'x') {
             const shape = lastShape || [];
             notes.push({ t, d: Math.min(ds, beat / 2), s: 0, f: 0, muted: true, strings: shape.map((n) => n.s), hand: shape, tone });
@@ -152,7 +156,8 @@ export class SongPlayer {
       for (const n of song.notes) {
         if (n.t <= this._scheduledUntil) continue;
         if (n.t > horizon) break;
-        const when = toAudio(n.t);
+        // chords are strummed from the low string to the high one
+        const when = toAudio(n.t) + (n.chord ? (6 - n.s) * 0.012 : 0);
         if (n.muted) this.audio.mute(when);
         else this.audio.pluck(midiOf(n.s, n.f), when, Math.max(0.12, n.d / this.rate), n.tone === 'drive');
       }

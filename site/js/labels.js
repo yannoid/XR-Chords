@@ -1,12 +1,14 @@
-// Label generator for thermal label printers (Niimbot B21 / B1 / D11...): one PNG per anchor,
-// exactly the label size at the printer resolution, QR modules a whole number of dots,
-// and the exact printed size written in the code ("CXR:N26.25").
-import { makePayload, parsePayload } from './pose.js';
+// The ChordXR sticker for a Niimbot (thermal) 50 x 30 mm label: one Micro QR M1 (11 x 11
+// modules, the biggest modules that fit), modules a whole number of printer dots, the printed
+// size of the code written in it ("02477" = 24.77 mm). Measured: readable up to 55 cm even
+// seen at 65°, where a regular 21 x 21 QR on the same label drops out past 45°.
 
-const PRESETS = [
-  [50, 30], [40, 30], [40, 40], [50, 50], [40, 60], [50, 70], [50, 80], [40, 20], [30, 20], [30, 15], [15, 30],
-];
-const QZ = 1; // quiet zone in modules: the white label margin around it completes it
+// Micro QR M1 matrices (generated with segno), one per printer resolution.
+const M1 = {
+  203: { payload: '02477', dots: 18, rows: ['11111110101', '10000010001', '10111010010', '10111010110', '10111010110', '10000010110', '11111110010', '00000000011', '11001011001', '00011001011', '11110111001'] },
+  300: { payload: '02515', dots: 27, rows: ['11111110101', '10000010111', '10111010100', '10111010001', '10111010111', '10000010001', '11111110100', '00000000000', '11001110011', '01110111100', '10001110011'] },
+};
+const LABEL_W = 50, LABEL_H = 30, MARGIN = 1.5; // mm
 
 const $ = (s) => document.querySelector(s);
 const worker = new Worker(new URL('./qr-worker.js', import.meta.url), { type: 'module' });
@@ -14,63 +16,28 @@ let resolveNext = null;
 const ready = new Promise((r) => { worker.onmessage = (e) => { if (e.data.type === 'ready') r(); else if (e.data.type === 'result') resolveNext?.(e.data); }; });
 const decode = async (canvas) => { await ready; const bmp = await createImageBitmap(canvas); return new Promise((r) => { resolveNext = r; worker.postMessage({ type: 'frame', id: 1, t: 0, frame: bmp }, [bmp]); }); };
 
-for (const sel of ['#neck-size', '#body-size']) {
-  const el = $(sel);
-  for (const [w, h] of PRESETS) el.add(new Option(`${w} × ${h} mm`, `${w}x${h}`));
-}
-$('#neck-size').value = '50x30';
-$('#body-size').value = '50x30';
-
-/**
- * Biggest QR that fits the short side of the label. The unprintable label margin is white, so it
- * already counts as quiet zone: we only add printed white if margin + extra < QZ modules.
- */
-function layout(role, wmm, hmm, dpi, margin) {
+function draw(dpi, canvas) {
+  const spec = M1[dpi];
   const dpmm = dpi / 25.4;
-  const W = Math.round(wmm * dpmm), H = Math.round(hmm * dpmm);
-  const S = Math.min(W, H);
-  const m = Math.round(margin * dpmm);
-  let d = 0, extra = 0;
-  for (let k = 2; k < 200; k++) {
-    const ex = Math.max(0, QZ * k - m);
-    if (21 * k + 2 * ex <= S - 2 * m) { d = k; extra = ex; } else break;
-  }
-  if (d < 3) return { error: 'Étiquette trop petite pour un QR lisible (module < 3 points).' };
-  const codeMm = 21 * d / dpmm;
-  const payload = makePayload(role, codeMm);
-  return { W, H, d, m, extra, dpmm, codeMm: parsePayload(payload).size * 1000, payload, landscape: wmm >= hmm, margin };
-}
-
-function draw(role, L, canvas) {
-  canvas.width = L.W; canvas.height = L.H;
+  const W = Math.round(LABEL_W * dpmm), H = Math.round(LABEL_H * dpmm), m = Math.round(MARGIN * dpmm);
+  const n = spec.rows.length, d = spec.dots, code = n * d;
+  const codeMm = parseInt(spec.payload, 10) / 100;
+  canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d');
   g.imageSmoothingEnabled = false;
-  g.fillStyle = '#fff'; g.fillRect(0, 0, L.W, L.H);
-  const qr = window.qrcode(1, 'H');
-  qr.addData(L.payload, 'Alphanumeric');
-  qr.make();
-  const n = qr.getModuleCount(); // 21
-  const code = n * L.d;
-  // QR on the left (landscape) or on top (portrait), centered across the short side
-  const ox = L.landscape ? L.m + L.extra : Math.floor((L.W - code) / 2);
-  const oy = L.landscape ? Math.floor((L.H - code) / 2) : L.m + L.extra;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  // code on the left, one module of printed white plus the unprintable margin around it
+  const ox = m + Math.max(0, d - m), oy = Math.floor((H - code) / 2);
   g.fillStyle = '#000';
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect(ox + c * L.d, oy + r * L.d, L.d, L.d);
-  // Small text in the remaining strip, kept one module away from the code
-  const name = role === 'neck' ? 'MANCHE' : 'CORPS';
-  const mmTxt = `${L.codeMm.toFixed(2).replace(/\.?0+$/, '').replace('.', ',')} mm`;
-  const gap = L.d * QZ + 2;
-  const tx0 = L.landscape ? ox + code + gap : 0, ty0 = L.landscape ? 0 : oy + code + gap;
-  const tw = L.landscape ? L.W - tx0 - L.m : L.W, th = L.landscape ? L.H : L.H - ty0 - L.m;
-  if (tw > 6 * L.dpmm && th > 5 * L.dpmm) {
-    const fs = Math.min(th / 4.4, tw / 4.4);
-    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#000';
-    const cx = tx0 + tw / 2, cy = ty0 + th / 2;
-    g.font = `900 ${Math.round(fs * 1.05)}px system-ui, sans-serif`; g.fillText(name, cx, cy - fs * 1.15);
-    g.font = `700 ${Math.round(fs * 0.8)}px system-ui, sans-serif`; g.fillText(mmTxt, cx, cy);
-    g.font = `600 ${Math.round(fs * 0.62)}px system-ui, sans-serif`; g.fillText('ChordXR', cx, cy + fs * 1.0);
-  }
-  return canvas;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (spec.rows[r][c] === '1') g.fillRect(ox + c * d, oy + r * d, d, d);
+  // text strip on the right, one module away from the code
+  const tx0 = ox + code + d + 2, tw = W - tx0 - m, cx = tx0 + tw / 2, cy = H / 2;
+  const fs = Math.min(H / 4.4, tw / 4.4);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `900 ${Math.round(fs * 1.05)}px system-ui, sans-serif`; g.fillText('CORPS', cx, cy - fs * 1.15);
+  g.font = `700 ${Math.round(fs * 0.8)}px system-ui, sans-serif`; g.fillText(`${codeMm.toFixed(2).replace('.', ',')} mm`, cx, cy);
+  g.font = `600 ${Math.round(fs * 0.62)}px system-ui, sans-serif`; g.fillText('ChordXR', cx, cy + fs * 1.0);
+  return { W, H, d, dpmm, codeMm, payload: spec.payload };
 }
 
 // --- PNG with its physical resolution (pHYs chunk), so printing apps keep the real size
@@ -91,36 +58,29 @@ async function pngWithDpi(canvas, dpi) {
 
 const state = {};
 async function render() {
-  const dpi = +$('#dpi').value, margin = +$('#margin').value;
-  for (const role of ['neck', 'body']) {
-    const [w, h] = $(`#${role}-size`).value.split('x').map(Number);
-    const L = layout(role, w, h, dpi, margin);
-    const box = $(`#${role}-box`);
-    const info = box.querySelector('.info'), canvas = box.querySelector('canvas'), check = box.querySelector('.check');
-    if (L.error) { info.textContent = L.error; canvas.width = canvas.height = 1; check.textContent = ''; state[role] = null; continue; }
-    draw(role, L, canvas);
-    canvas.style.width = `${w * 4}px`;
-    const range = Math.round(L.codeMm * 2.2);
-    info.innerHTML = `<b>${L.payload}</b> · code ${L.codeMm.toFixed(2).replace('.', ',')} mm · module ${L.d} points (${(L.d / L.dpmm).toFixed(2).replace('.', ',')} mm) · image ${L.W} × ${L.H} px · portée estimée ≈ ${range} cm`;
-    state[role] = { canvas, L, name: `chordxr-${role === 'neck' ? 'manche' : 'corps'}-${w}x${h}mm-${dpi}dpi.png`, dpi };
-    check.textContent = 'vérification…'; check.className = 'check';
-    const res = await decode(canvas);
-    const ok = res.codes.some((c) => c.text === L.payload);
-    check.textContent = ok ? 'relu par zxing ✓' : 'NON relu : choisis une étiquette plus grande';
-    check.className = 'check ' + (ok ? 'ok' : 'bad');
-  }
+  const dpi = +$('#dpi').value;
+  const box = $('#body-box');
+  const canvas = box.querySelector('canvas'), info = box.querySelector('.info'), check = box.querySelector('.check');
+  const L = draw(dpi, canvas);
+  canvas.style.width = `${LABEL_W * 4}px`;
+  info.innerHTML = `<b>Micro QR ${L.payload}</b> · code ${L.codeMm.toFixed(2).replace('.', ',')} mm · module ${L.d} points (${(L.d / L.dpmm).toFixed(2).replace('.', ',')} mm) · image ${L.W} × ${L.H} px`;
+  Object.assign(state, { canvas, dpi, name: `chordxr-corps-50x30mm-${dpi}dpi.png` });
+  check.textContent = 'vérification…'; check.className = 'check';
+  const res = await decode(canvas);
+  const ok = res.codes.some((c) => c.text === L.payload);
+  check.textContent = ok ? 'relu par zxing ✓' : 'NON relu';
+  check.className = 'check ' + (ok ? 'ok' : 'bad');
 }
 
-async function download(role) {
-  const s = state[role]; if (!s) return;
-  const blob = await pngWithDpi(s.canvas, s.dpi);
+async function download() {
+  if (!state.canvas) return;
+  const blob = await pngWithDpi(state.canvas, state.dpi);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = s.name; a.click();
+  a.href = URL.createObjectURL(blob); a.download = state.name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-for (const id of ['#dpi', '#margin', '#neck-size', '#body-size']) $(id).addEventListener('change', render);
-$('#dl-neck').onclick = () => download('neck');
-$('#dl-body').onclick = () => download('body');
+$('#dpi').addEventListener('change', render);
+$('#dl-body').onclick = download;
 render();
 window.__labels = state;

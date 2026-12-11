@@ -25,7 +25,7 @@
     <section class="settings">
       <h1 style="margin-top:0">Stickers QR</h1>
       <h2>Étiquettes pour imprimante Niimbot (ou toute imprimante d'étiquettes thermique)</h2>
-      <p class="muted">Chaque image fait exactement la taille de l'étiquette à la résolution de l'imprimante. Chaque module du QR fait un nombre entier de points thermiques, pour une impression nette. La taille exacte du code est écrite dedans (ex. <code>CXR:N26.25</code>) : l'appli la lit toute seule.</p>
+      <p class="muted">L'image fait exactement 50 × 30 mm à la résolution de l'imprimante. Le code est un <b>Micro QR</b> (11 × 11 modules) : sur cette petite étiquette, ses modules font 2,25 mm au lieu de 1,25 mm pour un QR classique, ce qui le rend lisible de plus loin et sous un angle bien plus rasant. Sa taille exacte est écrite dedans, l'appli la lit toute seule.</p>
       <div class="row">
         <label>Résolution de l'imprimante
           <select id="dpi">
@@ -33,28 +33,26 @@
             <option value="300">300 dpi (modèles « Pro »)</option>
           </select>
         </label>
-        <label>Marge non imprimable (mm)
-          <input id="margin" type="number" min="0" max="5" step="0.5" value="1.5">
-        </label>
         <a class="btn" href="a4.html">Planche A4 (imprimante classique)</a>
         <a class="small btn" href="../" style="background:#2a2f45">← ChordXR</a>
       </div>
       <div class="labels">
-        <div class="label-box" id="neck-box">
-          <h3>Ancre manche</h3>
-          <label class="muted">Format d'étiquette <select id="neck-size"></select></label>
-          <canvas></canvas>
-          <div class="info"></div>
-          <div class="check"></div>
-          <button id="dl-neck" class="small">Télécharger le PNG</button>
-        </div>
         <div class="label-box" id="body-box">
-          <h3>Ancre corps</h3>
-          <label class="muted">Format d'étiquette <select id="body-size"></select></label>
+          <h3>Sticker « CORPS » (le seul à coller)</h3>
+          <p class="muted" style="margin:0">Étiquette 50 × 30 mm</p>
           <canvas></canvas>
           <div class="info"></div>
           <div class="check"></div>
           <button id="dl-body" class="small">Télécharger le PNG</button>
+        </div>
+        <div class="label-box">
+          <h3>Où le coller</h3>
+          <ul style="padding-left:1.1em; margin:0">
+            <li><b>À plat sur la table</b>, côté <b>Mi grave</b> (le côté de la corde rouge, vers toi).</li>
+            <li>Juste à côté de la <b>fin de la touche</b>, le centre du QR au niveau de la <b>case 20</b>, le bord de l'étiquette contre la touche.</li>
+            <li>Le long côté de l'étiquette dans le sens du manche. Le sens du QR n'a pas d'importance : l'appli le devine.</li>
+            <li>Puis dans le casque : vise le QR, c'est tout.</li>
+          </ul>
         </div>
       </div>
     </section>
@@ -63,18 +61,15 @@
       <div>
         <h2>Imprimer avec l'appli Niimbot</h2>
         <ol>
-          <li>Ouvre cette page sur ton téléphone et télécharge les deux PNG.</li>
-          <li>Dans l'appli Niimbot, crée une étiquette du même format (ex. 50 × 30 mm), insère l'image et étire-la sur toute l'étiquette (même format : aucune déformation).</li>
-          <li>Imprime avec une densité élevée. Mesure le QR à la règle : il doit faire la taille indiquée (ex. 26,25 mm).</li>
-          <li>Colle-les <b>sur la tranche, côté Mi grave</b> (le côté tourné vers tes yeux quand tu joues) : une sur le manche, une sur le corps. Bien à plat, le QR entier sur une surface plane.</li>
-          <li>Dans le casque, dès que les deux QR sont vus, l'étalonnage se lance tout seul (une seule fois) : touche avec le bout de la manette le centre du sillet, le centre du chevalet, puis la corde de Mi grave à la case 12.</li>
+          <li>Ouvre cette page sur ton téléphone et télécharge le PNG.</li>
+          <li>Dans l'appli Niimbot, crée une étiquette 50 × 30 mm, insère l'image et étire-la sur toute l'étiquette (même format : aucune déformation).</li>
+          <li>Imprime avec une densité élevée. Mesure le code à la règle : il doit faire 24,8 mm de côté.</li>
         </ol>
       </div>
       <div>
-        <h2>Taille et portée</h2>
-        <p>Sur une étiquette 50 × 30 mm, le QR fait <b>26,25 mm</b>, le maximum possible (carré limité par les 30 mm, modules nets de 10 points). Mesuré : environ <b>2,2 cm de portée par mm de code</b>, soit environ 58 cm pour 26 mm vu de face.</p>
-        <p>Le sticker manche doit donc être à moins d'environ 60 cm de tes yeux : plutôt sur la tranche du manche vers les cases 3 à 7 qu'au bout de la tête. Avec l'étalonnage, n'importe quelle position marche, pourvu qu'il ne bouge plus.</p>
-        <p class="muted">Les étiquettes brillantes peuvent faire des reflets : éclaire de côté, pas de face. Une imprimante classique ? <a href="a4.html">Planche A4</a> avec des QR plus grands.</p>
+        <h2>Portée</h2>
+        <p>Mesuré en simulation avec la caméra du Quest : le Micro QR est lu <b>à chaque essai jusqu'à 55 cm, même vu à 65°</b>. Un QR classique sur la même étiquette ne passe plus au-delà de 45°. Près de la fin de la touche, il est à 40-55 cm de tes yeux.</p>
+        <p class="muted">Les étiquettes brillantes peuvent faire des reflets : éclaire de côté, pas de face. Une imprimante classique ? <a href="a4.html">Planche A4</a>.</p>
       </div>
     </section>
   </main>

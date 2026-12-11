@@ -41,23 +41,21 @@
     <section class="steps" aria-label="Étapes">
       <article class="step">
         <span class="num">1</span>
-        <h2>Imprime les QR codes</h2>
-        <p>Deux ancres, une sur le manche et une sur le corps, collées sur la tranche côté Mi grave, face à tes yeux. Étiquettes Niimbot 50 × 30 générées au format exact (QR de 26,25 mm), ou planche A4.</p>
-        <a class="btn" href="stickers/">Imprimer les stickers</a>
+        <h2>Imprime le QR code</h2>
+        <p>Un seul sticker, l'étiquette « CORPS » (Niimbot 50 × 30, QR de 26 mm). Colle-le à plat sur la table, côté Mi grave, juste à côté de la fin de la touche, au niveau de la case 20.</p>
+        <a class="btn" href="stickers/">Imprimer le sticker</a>
       </article>
       <article class="step">
         <span class="num">2</span>
-        <h2>Charge un morceau</h2>
-        <select id="song" aria-label="Morceau">
-          <option value="teen-spirit">Nirvana · Smells Like Teen Spirit (riff)</option>
-        </select>
+        <h2>Choisis un morceau</h2>
+        <select id="song" aria-label="Morceau"></select>
         <p id="song-info" class="muted">Chargement…</p>
         <p class="muted">Ensuite : chargeur de tablatures et playlists libres.</p>
       </article>
       <article class="step">
         <span class="num">3</span>
-        <h2>Vise ta guitare</h2>
-        <p>Dans le casque, entre en WebXR et regarde la guitare. La première fois que les deux QR sont vus, touche 3 points à la manette (sillet, chevalet, Mi grave case 12) ; c'est mémorisé. Ensuite le manche virtuel se cale tout seul et se recale en douceur à chaque fois que tu revois les QR.</p>
+        <h2>Vise ton QR code</h2>
+        <p>Dans le casque, entre en WebXR et regarde le sticker : le manche virtuel se cale tout seul, puis gagne en précision à chaque nouvelle détection. Pas de réglage, pas d'étalonnage.</p>
       </article>
     </section>
 
@@ -76,36 +74,37 @@
     </section>
 
     <section class="settings">
+      <h2>Accordeur</h2>
+      <p class="muted">Accordage standard (Mi La Ré Sol Si Mi). Joue une corde à vide : l'appli reconnaît la corde, l'aiguille montre l'écart. Aussi dans le casque, bouton « Accordeur » du menu, avec la corde allumée sur le manche.</p>
+      <button id="tuner-btn" class="small">Démarrer l'accordeur</button>
+      <div id="tuner-out" class="tuner-out"></div>
+    </section>
+
+    <section class="settings">
       <h2>Ta guitare</h2>
       <div class="form">
-        <label>Où sont collés les stickers
-          <select id="opt-placement">
-            <option value="edge">Sur la tranche, face aux yeux (étalonnage unique)</option>
-            <option value="flat">À plat sur l'axe des cordes (sans étalonnage)</option>
-          </select>
+        <label>Modèle
+          <select id="opt-guitar"></select>
         </label>
-        <label>Diapason (sillet → chevalet)
-          <select id="opt-scale">
-            <option value="648">648 mm · Fender, 25,5"</option>
-            <option value="635">635 mm · PRS, 25"</option>
-            <option value="628">628 mm · Gibson, 24,75"</option>
-            <option value="650">650 mm · classique</option>
-            <option value="610">610 mm · short scale</option>
-          </select>
-        </label>
-        <label>Distance centre du QR manche → sillet (mm)
-          <input id="opt-nut" type="number" min="-200" max="200" step="1">
-        </label>
-        <button id="opt-reset" class="small">Réinitialiser tous les réglages</button>
+        <button id="opt-reset" class="small">Réinitialiser les réglages</button>
       </div>
       <div class="checks">
-        <label><input type="checkbox" id="opt-lefty"> Guitare de gaucher</label>
+        <label><input type="checkbox" id="opt-lefty"> Guitare de gaucher (manche dans la main droite)</label>
         <label><input type="checkbox" id="opt-guide"> Guide audio (notes synthétisées)</label>
         <label><input type="checkbox" id="opt-metro"> Métronome</label>
         <label><input type="checkbox" id="opt-fireworks"> Étincelles</label>
         <label><input type="checkbox" id="opt-strings"> Cordes colorées sur le manche</label>
       </div>
-      <p class="muted">Ces réglages sont gardés dans le navigateur. Dans le casque, le menu « Réglages fins » permet d'ajuster aussi la caméra et la hauteur des cordes.</p>
+      <details style="margin-top:14px">
+        <summary class="muted">Géométrie (seulement si le manche virtuel tombe à côté du vrai)</summary>
+        <div class="form" style="margin-top:12px">
+          <label>Case au niveau du centre du QR <input id="geo-fret" type="number" min="1" max="24" step="1"></label>
+          <label>Centre du QR → milieu des cordes (mm) <input id="geo-lateral" type="number" min="0" max="200" step="1"></label>
+          <label>Hauteur des cordes au-dessus de la table (mm) <input id="geo-height" type="number" min="0" max="40" step="1"></label>
+          <label>Inclinaison du manche (°) <input id="geo-angle" type="number" min="-5" max="12" step="0.5"></label>
+          <label>Diapason (mm) <input id="geo-scale" type="number" min="400" max="900" step="1"></label>
+        </div>
+      </details>
     </section>
 
     <section class="how cols">
@@ -122,8 +121,9 @@
         <ul>
           <li>Un rail noir monte de chaque frette, les numéros de case sont le long du manche.</li>
           <li>Une note tombe dans la case où poser le doigt et touche le manche au moment de jouer. Sa longueur = sa durée.</li>
-          <li>Barre longue en travers du manche : corde à vide. Barre grise : coup étouffé.</li>
-          <li>Pastilles numérotées sur le manche : le doigté de l'accord (1 index, 2 majeur, 3 annulaire, 4 auriculaire), avec son nom au-dessus.</li>
+          <li>Corde à vide dans un accord : la note tombe sur la légende de couleur au sillet. Corde à vide seule : barre longue en travers du manche. Barre grise : coup étouffé.</li>
+          <li>Pastilles numérotées sur le manche : le doigté de l'accord (1 index, 2 majeur, 3 annulaire, 4 auriculaire), et une carte d'accord à côté de la main.</li>
+          <li>Guitare de droitier : la corde rouge (Mi grave) est la plus proche de toi.</li>
         </ul>
       </div>
       <div>
@@ -131,10 +131,10 @@
         <ul>
           <li>Meta Quest 3 ou 3S, navigateur du Quest à jour.</li>
           <li>Autoriser « Caméras du casque » pour le navigateur (Paramètres → Confidentialité et sécurité → Autorisations des applis).</li>
-          <li>Les deux QR codes vus de face depuis tes yeux (moins de ~55°) : sur la tranche côté Mi grave, avec l'étalonnage unique, ou à plat sur l'axe des cordes si la guitare est inclinée vers toi.</li>
+          <li>Le QR « CORPS » à plat sur la table, côté Mi grave, à côté de la fin de la touche. Il doit être vu à moins de ~55° : incline un peu la guitare vers toi si la détection décroche.</li>
           <li>Une pièce bien éclairée : la détection lit l'image de la caméra passthrough.</li>
         </ul>
-        <p class="muted">Pas de QR sous la main ? Dans le casque, « Placer devant moi » affiche une guitare virtuelle pour essayer. <a href="test.html">Autotest de la détection</a></p>
+        <p class="muted">Pas de QR sous la main ? Dans le casque, « Sans QR : test » affiche une guitare virtuelle pour essayer. <a href="test.html">Autotest de la détection</a></p>
       </div>
     </section>
   </main>

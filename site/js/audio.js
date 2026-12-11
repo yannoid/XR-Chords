@@ -46,24 +46,18 @@ export class GuideAudio {
     const ctx = this.ctx, sr = ctx.sampleRate;
     const len = Math.floor(sr * 2.2);
     const buf = ctx.createBuffer(1, len, sr);
-    const out = buf.getChannelData(0);
-    const period = sr / freqOf(midi);
-    const N = Math.max(2, Math.floor(period));
-    const frac = period - N;
-    const line = new Float32Array(N + 2);
+    const y = buf.getChannelData(0);
+    // Karplus-Strong with an exact fractional loop delay: the two-tap average adds half a
+    // sample, so the loop delay is D + 0.5 = one period (measured in tune to 0.1 cent).
+    const D = sr / freqOf(midi) - 0.5;
+    const L = Math.ceil(D) + 2;
     let prev = 0;
-    for (let i = 0; i < line.length; i++) { // pick noise, slightly low-passed
-      const r = Math.random() * 2 - 1; prev = prev * 0.5 + r * 0.5; line[i] = prev;
+    for (let i = 0; i < L; i++) { // pick noise, slightly low-passed
+      const r = Math.random() * 2 - 1; prev = prev * 0.5 + r * 0.5; y[i] = prev;
     }
     const decay = 0.996 - Math.min(0.006, midi * 0.00004);
-    let idx = 0;
-    for (let i = 0; i < len; i++) {
-      const a = line[idx], b = line[(idx + 1) % N];
-      const v = (a * (1 - frac) + b * frac);
-      out[i] = v;
-      line[idx] = decay * 0.5 * (a + b);
-      idx = (idx + 1) % N;
-    }
+    const at = (t) => { const i0 = Math.floor(t), fr = t - i0; return y[i0] * (1 - fr) + y[i0 + 1] * fr; };
+    for (let i = L; i < len; i++) y[i] = decay * 0.5 * (at(i - D) + at(i - D - 1));
     this.cache.set(midi, buf);
     return buf;
   }

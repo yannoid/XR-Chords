@@ -1,14 +1,16 @@
-// Fuses QR sticker detections into two smoothed anchors (neck + body) and a guitar frame.
+// Single-sticker tracking: one QR ("CORPS") flat on the guitar top, on the low E side, right
+// next to the end of the fretboard. Each detection refines the sticker pose (the longer the
+// guitar stays still, the more detections are averaged); the guitar frame follows from it.
 //
 // Guitar frame G (what the overlay is drawn in):
-//   origin = center of the nut at string height
+//   origin = middle of the nut at string height
 //   x = along the strings, nut -> bridge
 //   y = fretboard normal (out of the fretboard: the rails rise along it)
-//   z = x × y (for a right-handed guitar this points towards the low E string)
+//   z = x × y (for a right-handed guitar: towards the low E string, i.e. towards the player)
 import * as THREE from 'three';
 import { solveSquarePoses, poseToGLMatrix, parsePayload } from './pose.js';
 
-const CAL_KEY = 'chordxr.calibration.v1';
+const _m = new THREE.Matrix4(), _s = new THREE.Vector3();
 
 /** Pose of the passthrough camera in the viewer (head) frame, from the settings. */
 export function cameraToViewer(settings, side, out = new THREE.Matrix4()) {
@@ -18,61 +20,66 @@ export function cameraToViewer(settings, side, out = new THREE.Matrix4()) {
     new THREE.Vector3(1, 1, 1),
   );
 }
-const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _m3 = new THREE.Matrix4();
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion();
 
-class Anchor {
-  constructor(role) {
-    this.role = role;
+/**
+ * Sticker pose filter. While the sticker stays put, measurements are averaged with a weight
+ * of 1/(n+1), so the estimate gets more and more precise; when it clearly moves, the history
+ * is dropped and the filter follows quickly.
+ */
+class StickerFilter {
+  constructor() {
     this.pos = new THREE.Vector3();
     this.quat = new THREE.Quaternion();
     this.valid = false;
-    this.lastSeen = -1e9;     // ms, last real detection
-    this.lastUpdate = -1e9;   // ms, last update (real or predicted from the other sticker)
-    this.seenCount = 0;
+    this.n = 0;            // consistent detections averaged so far
     this.size = 0;
-    this.lastErr = 0;
+    this.lastSeen = -1e9;
+    this.count = 0;
   }
   normal(out = new THREE.Vector3()) { return out.set(0, 0, 1).applyQuaternion(this.quat); }
-  matrix(out = new THREE.Matrix4()) { return out.compose(this.pos, this.quat, _v2.set(1, 1, 1)); }
-  /** Moves the anchor towards a measured pose ("lerp" each time the sticker is seen again). */
-  blend(pos, quat, alpha) {
-    if (!this.valid) { this.pos.copy(pos); this.quat.copy(quat); this.valid = true; return; }
+  matrix(out = new THREE.Matrix4()) { return out.compose(this.pos, this.quat, _s.set(1, 1, 1)); }
+  /** @returns false when the measurement was held back as a probable outlier */
+  update(pos, quat) {
+    if (!this.valid) { this.pos.copy(pos); this.quat.copy(quat); this.valid = true; this.n = 1; this._suspects = []; return true; }
     const d = this.pos.distanceTo(pos), a = this.quat.angleTo(quat);
-    // Adaptive lerp: tiny differences are measurement noise (slow, steady), bigger ones mean
-    // the guitar really moved (catch up quickly instead of trailing behind).
-    const kp = THREE.MathUtils.clamp(alpha + (d - 0.003) / 0.015, alpha, 0.9);
-    const kq = THREE.MathUtils.clamp(alpha + (a - 0.02) / 0.1, alpha, 0.9);
-    this.pos.lerp(pos, kp);
-    this.quat.slerp(quat, kq);
+    // A measurement far from a well-established estimate is only believed if the next ones
+    // agree with it (the guitar really moved); a single wild one is ignored.
+    if (this.n >= 4 && (d > 0.06 || a > THREE.MathUtils.degToRad(20))) {
+      const s = this._suspects;
+      if (s.length && (s[s.length - 1].pos.distanceTo(pos) > 0.04 || s[s.length - 1].quat.angleTo(quat) > THREE.MathUtils.degToRad(12))) s.length = 0;
+      s.push({ pos: pos.clone(), quat: quat.clone() });
+      if (s.length < 3) return false;
+      this.pos.copy(pos); this.quat.copy(quat); this.n = 1; s.length = 0;
+      return true;
+    }
+    this._suspects.length = 0;
+    // 0 = within noise, 1 = the guitar really moved
+    const motion = Math.max(THREE.MathUtils.clamp((d - 0.004) / 0.02, 0, 1), THREE.MathUtils.clamp((a - 0.03) / 0.12, 0, 1));
+    if (motion > 0) this.n = Math.max(1, Math.floor(this.n * (1 - motion)));
+    const k = Math.max(1 / (this.n + 1), 0.04, 0.85 * motion);
+    this.pos.lerp(pos, k);
+    this.quat.slerp(quat, k);
+    this.n = Math.min(this.n + 1, 60);
+    return true;
   }
 }
 
 export class GuitarTracker {
   constructor() {
-    this.neck = new Anchor('neck');
-    this.body = new Anchor('body');
-    this.linkValid = false;               // pose of the body sticker in the neck sticker frame
-    this.linkPos = new THREE.Vector3();
-    this.linkQuat = new THREE.Quaternion();
-    this.linkCount = 0;
+    this.sticker = new StickerFilter();
+    this.axis = null;                     // which sticker axis points to the headstock: 0..3
+    this._axisVotes = 0;
     this.mode = 'none';                   // none | qr | manual
     this.guitar = new THREE.Matrix4();    // world <- G, target
     this.display = new THREE.Matrix4();   // world <- G, eased for rendering
     this.displayValid = false;
-    this.calibration = this._loadCalibration(); // custom sticker placement learnt with the controller
-    this.lastMarkers = [];                // for debug drawing: [{role, matrix, size}]
   }
 
-  get hasGuitar() { return this.mode === 'manual' || (this.mode === 'qr' && this.neck.valid && this.body.valid); }
-
-  /** Both stickers tracked but the placement needs the one-time calibration first. */
-  needsCalibration(settings) { return this.neck.valid && this.body.valid && !this.calibration && settings.placement !== 'flat'; }
+  get hasGuitar() { return this.mode === 'manual' || (this.mode === 'qr' && this.sticker.valid); }
 
   reset() {
-    this.neck = new Anchor('neck');
-    this.body = new Anchor('body');
-    this.linkValid = false; this.linkCount = 0;
+    this.sticker = new StickerFilter();
+    this.axis = null; this._axisVotes = 0;
     this.mode = 'none'; this.displayValid = false;
   }
 
@@ -80,121 +87,95 @@ export class GuitarTracker {
    * Feeds one processed camera frame.
    * @param codes   [{ text, corners }] from the worker
    * @param K       intrinsics in pixels
-   * @param viewer  THREE.Matrix4, world <- viewer at capture time
-   * @param settings user settings
-   * @param side    'left' | 'right' passthrough camera
+   * @param viewer  THREE.Matrix4, world <- viewer (head) at capture time
    */
   addDetections(codes, K, viewer, settings, side, now) {
-    const worldFromCam = new THREE.Matrix4().multiplyMatrices(viewer, cameraToViewer(settings, side, _m3));
-    const meas = {};
-    this.lastMarkers = [];
-    // Body sticker first: it is the larger, closer one, so its normal is the most reliable prior.
-    const parsed = codes.map((c) => ({ c, info: parsePayload(c.text) })).filter((x) => x.info)
-      .sort((a, b) => (a.info.role === 'body' ? -1 : 1) - (b.info.role === 'body' ? -1 : 1));
-    for (const { c, info } of parsed) {
-      const cands = solveSquarePoses(c.corners, info.size, K);
-      if (!cands.length) continue;
-      const worlds = cands.map((p) => ({ err: p.err, m: new THREE.Matrix4().multiplyMatrices(worldFromCam, _m.fromArray(poseToGLMatrix(p))) }));
-      // Planar ambiguity: pick the candidate whose normal agrees with what we already know.
-      const prior = this._priorNormal(info.role);
-      let pick = worlds[0];
-      if (prior && worlds.length > 1) {
-        const nz = (w) => _v.setFromMatrixColumn(w.m, 2).normalize().dot(prior);
-        const alt = worlds[1];
-        if (nz(alt) > nz(pick) + 0.05 && alt.err < pick.err * 3 + 0.5) pick = alt;
+    // The body sticker; a neck sticker from an earlier version is accepted if it is the only one.
+    const found = codes.map((c) => ({ c, info: parsePayload(c.text, c.format) })).filter((x) => x.info)
+      .sort((a, b) => (a.info.role === 'body' ? -1 : 1) - (b.info.role === 'body' ? -1 : 1))[0];
+    if (!found) return false;
+    const cands = solveSquarePoses(found.c.corners, found.info.size, K);
+    if (!cands.length) return false;
+    const worldFromCam = new THREE.Matrix4().multiplyMatrices(viewer, cameraToViewer(settings, side));
+    const worlds = cands.map((p) => ({ err: p.err, m: new THREE.Matrix4().multiplyMatrices(worldFromCam, _m.fromArray(poseToGLMatrix(p))) }));
+    // Planar ambiguity (a small flat code can be explained by two tilts mirrored around the line
+    // of sight): a guitar top seen from above never faces the floor, so keep the solution whose
+    // normal points up the most. This does not depend on history, so a wrong start cannot stick.
+    let pick = worlds[0];
+    if (worlds.length > 1) {
+      const nrm = (w) => new THREE.Vector3().setFromMatrixColumn(w.m, 2).normalize();
+      const [a, b] = worlds;
+      if (nrm(a).angleTo(nrm(b)) > THREE.MathUtils.degToRad(8)) {
+        const up = nrm(b).y > nrm(a).y ? b : a, other = up === a ? b : a;
+        if (up.err < other.err * 3 + 0.5) pick = up;
       }
-      const pos = new THREE.Vector3(), quat = new THREE.Quaternion();
-      pick.m.decompose(pos, quat, _v2);
-      // Keep the sticker that looks the most reliable if the same role appears twice.
-      if (!meas[info.role] || pick.err < meas[info.role].err) meas[info.role] = { pos, quat, err: pick.err, size: info.size };
-      this.lastMarkers.push({ role: info.role, matrix: pick.m, size: info.size });
     }
-    if (!meas.neck && !meas.body) return;
-    const alpha = settings.smoothing;
-    const both = meas.neck && meas.body;
-
-    if (both) {
-      // Learn the rigid link between the two stickers (they are both glued on the guitar).
-      const n = _m.compose(meas.neck.pos, meas.neck.quat, _v2.set(1, 1, 1));
-      const b = _m2.compose(meas.body.pos, meas.body.quat, _v2.set(1, 1, 1));
-      const rel = n.clone().invert().multiply(b);
-      const rp = new THREE.Vector3(), rq = new THREE.Quaternion();
-      rel.decompose(rp, rq, _v2);
-      if (!this.linkValid) { this.linkPos.copy(rp); this.linkQuat.copy(rq); this.linkValid = true; }
-      else { this.linkPos.lerp(rp, 0.2); this.linkQuat.slerp(rq, 0.2); }
-      this.linkCount++;
-    }
-    for (const role of ['neck', 'body']) {
-      const m = meas[role];
-      if (!m) continue;
-      const a = this[role];
-      a.blend(m.pos, m.quat, alpha);
-      a.lastSeen = a.lastUpdate = now; a.seenCount++; a.size = m.size; a.lastErr = m.err;
-    }
-    // Only one sticker visible: move the other one rigidly with it (once the link is known).
-    if (!both && this.linkValid && this.linkCount >= 3) {
-      const seen = meas.neck ? 'neck' : 'body', other = meas.neck ? 'body' : 'neck';
-      const S = _m.compose(meas[seen].pos, meas[seen].quat, _v2.set(1, 1, 1));
-      const L = _m2.compose(this.linkPos, this.linkQuat, _v2.set(1, 1, 1));
-      const O = seen === 'neck' ? S.multiply(L) : S.multiply(L.invert());
-      const p = new THREE.Vector3(), q = new THREE.Quaternion();
-      O.decompose(p, q, _v2);
-      this[other].blend(p, q, alpha);
-      this[other].lastUpdate = now;
-    }
-    if (this.neck.valid && this.body.valid && this._computeGuitar(settings)) this.mode = 'qr';
-  }
-
-  _priorNormal(role) {
-    // Each sticker trusts its own history: the neck sticker may be flat on the headstock or
-    // on a little flag facing the player, so it cannot borrow the body normal.
-    const a = this[role];
-    return a.valid ? a.normal() : null;
-  }
-
-  _computeGuitar(settings) {
-    const cal = this.calibration;
-    if (cal) {
-      // Custom placement: nut/bridge/low-E points stored in the stickers' own frames.
-      const N = this.neck.matrix(new THREE.Matrix4()), B = this.body.matrix(new THREE.Matrix4());
-      const nut = new THREE.Vector3().fromArray(cal.nutInNeck).applyMatrix4(N);
-      const bridge = new THREE.Vector3().fromArray(cal.bridgeInBody).applyMatrix4(B);
-      const lowE = new THREE.Vector3().fromArray(cal.lowEInBody).applyMatrix4(B);
-      this._setFrame(nut, bridge, lowE, settings);
-      return true;
-    }
-    // Stickers on the edge (or anywhere): nothing tells where the strings are until calibrated.
-    if (settings.placement !== 'flat') return false;
-    // Automatic placement (no calibration): the body sticker lies flat on the top, centered on
-    // the string axis beyond the bridge, and gives the fretboard normal. The neck sticker is
-    // centered on the axis near the nut; only its center is used, so it can be flat on the
-    // headstock or on a small flag facing the player.
-    const normal = this.body.normal(new THREE.Vector3());
-    const planePoint = this.body.pos.clone().addScaledVector(normal, settings.stringHeight); // string plane
-    const project = (p) => p.clone().addScaledVector(normal, -new THREE.Vector3().subVectors(p, planePoint).dot(normal));
-    const cN = project(this.neck.pos), cB = project(this.body.pos);
-    const axis = new THREE.Vector3().subVectors(cB, cN).normalize();
-    const z = new THREE.Vector3().crossVectors(axis, normal).normalize();
-    const nut = cN
-      .addScaledVector(axis, settings.nutOffset)
-      .addScaledVector(z, settings.neckLateral * (settings.lefty ? -1 : 1));
-    const y = new THREE.Vector3().crossVectors(z, axis).normalize();
-    this.guitar.makeBasis(axis, y, z).setPosition(nut);
+    const pos = new THREE.Vector3(), quat = new THREE.Quaternion();
+    pick.m.decompose(pos, quat, _s);
+    this._lastRaw = new THREE.Vector3(0, 0, 1).applyQuaternion(quat); // diagnostics (simulation)
+    if (!this.sticker.update(pos, quat)) return false;
+    this.sticker.size = found.info.size;
+    this.sticker.lastSeen = now;
+    this.sticker.count++;
+    this._chooseAxis(viewer, settings);
+    this._computeGuitar(settings);
+    this.mode = 'qr';
     return true;
   }
 
-  /** Builds G from three points (nut center, bridge center, a point on the low E string). */
-  _setFrame(nut, bridge, lowE, settings) {
-    const x = new THREE.Vector3().subVectors(bridge, nut).normalize();
-    const side = new THREE.Vector3().subVectors(lowE, nut);
-    side.addScaledVector(x, -side.dot(x)).normalize(); // towards low E
-    // z must point towards low E for a right-handed guitar (and away for a lefty, mirrored later)
-    const z = settings.lefty ? side.clone().negate() : side;
-    const y = new THREE.Vector3().crossVectors(z, x).normalize();
+  /**
+   * The label can be stuck in any of its 4 orientations: the sticker axis that points the most
+   * towards the player's fretting-hand side (left for a right-handed guitar) is the headstock.
+   */
+  _chooseAxis(viewer, settings) {
+    const R = this.sticker.matrix(new THREE.Matrix4());
+    const X = new THREE.Vector3().setFromMatrixColumn(R, 0), Y = new THREE.Vector3().setFromMatrixColumn(R, 1);
+    const n = new THREE.Vector3().setFromMatrixColumn(R, 2).normalize();
+    const dirs = [X, Y, X.clone().negate(), Y.clone().negate()];
+    // Two cues, both from the playing posture:
+    //  - the strings are on the far side of the sticker from the eyes (it sits on the low E side,
+    //    which faces the player): the axis towards the strings points away from the head;
+    //  - the headstock is on the fretting-hand side (left for a right-handed guitar).
+    const head = new THREE.Vector3().setFromMatrixPosition(viewer);
+    const toEyes = head.sub(this.sticker.pos).normalize();
+    const left = new THREE.Vector3().setFromMatrixColumn(viewer, 0).normalize().multiplyScalar(settings.lefty ? 1 : -1);
+    const scores = dirs.map((d) => {
+      // d = towards the headstock; then towards the strings = headstock × normal (righty), mirrored for a lefty
+      const toStrings = new THREE.Vector3().crossVectors(d, n).multiplyScalar(settings.lefty ? -1 : 1);
+      return -toStrings.dot(toEyes) + 0.5 * d.dot(left);
+    });
+    const best = scores.indexOf(Math.max(...scores));
+    // free choice during the first detections, then a change needs several agreeing votes
+    if (this.axis === null || this.sticker.count < 6) { this.axis = best; return; }
+    if (best !== this.axis && scores[best] > scores[this.axis] + 0.3) {
+      if (++this._axisVotes >= 5) { this.axis = best; this._axisVotes = 0; }
+    } else this._axisVotes = 0;
+  }
+
+  _computeGuitar(settings) {
+    const R = this.sticker.matrix(new THREE.Matrix4());
+    const X = new THREE.Vector3().setFromMatrixColumn(R, 0), Y = new THREE.Vector3().setFromMatrixColumn(R, 1);
+    const n0 = new THREE.Vector3().setFromMatrixColumn(R, 2).normalize();       // top normal
+    const head = [X, Y, X.clone().negate(), Y.clone().negate()][this.axis ?? 0].normalize();
+    const x0 = head.clone().negate();                                            // towards the bridge, along the top
+    const z0 = new THREE.Vector3().crossVectors(x0, n0).normalize();             // low E side (high e for a lefty)
+    const toStrings = z0.clone().multiplyScalar(settings.lefty ? 1 : -1);        // the sticker sits on the low E side
+    // Neck angle: from the nut towards the bridge the strings rise relative to the top.
+    const a = THREE.MathUtils.degToRad(settings.neckAngleDeg);
+    const x = x0.clone().multiplyScalar(Math.cos(a)).addScaledVector(n0, Math.sin(a)).normalize();
+    const y = n0.clone().multiplyScalar(Math.cos(a)).addScaledVector(x0, -Math.sin(a)).normalize();
+    const z = new THREE.Vector3().crossVectors(x, y).normalize();
+    // Middle of the strings above the sticker = position of fret `stickerFret` on the string axis.
+    const p = this.sticker.pos.clone().addScaledVector(toStrings, settings.stickerLateral).addScaledVector(n0, settings.stringHeight);
+    const fretX = settings.scaleLength * (1 - Math.pow(2, -settings.stickerFret / 12));
+    const nut = p.addScaledVector(x, -fretX);
     this.guitar.makeBasis(x, y, z).setPosition(nut);
   }
 
-  /** Manual placement in front of the viewer (testing without stickers). */
+  /** Recomputes the frame after a geometry setting changed. */
+  refresh(settings) { if (this.sticker.valid && this.mode === 'qr') this._computeGuitar(settings); }
+
+  /** Manual placement in front of the viewer (testing without the sticker). */
   placeInFront(viewer, settings) {
     const up = new THREE.Vector3(0, 1, 0);
     const head = new THREE.Vector3().setFromMatrixPosition(viewer);
@@ -213,51 +194,16 @@ export class GuitarTracker {
     this.displayValid = false;
   }
 
-  /**
-   * Controller calibration, one point at a time (0 = nut center, 1 = bridge center,
-   * 2 = low E string at the 12th fret). Each point is stored right away in the frame of the
-   * sticker that will carry it, so the guitar may move between two touches.
-   */
-  addCalibrationPoint(i, worldPoint, settings) {
-    const anchor = i === 0 ? this.neck : this.body;
-    if (!anchor.valid) return false;
-    const local = worldPoint.clone().applyMatrix4(anchor.matrix(new THREE.Matrix4()).invert()).toArray();
-    this._cal = this._cal || {};
-    this._cal[['nutInNeck', 'bridgeInBody', 'lowEInBody'][i]] = local;
-    if (i === 2) {
-      if (!this._cal.nutInNeck || !this._cal.bridgeInBody) return false;
-      this.calibration = this._cal; this._cal = null;
-      try { localStorage.setItem(CAL_KEY, JSON.stringify(this.calibration)); } catch { /* ignore */ }
-      if (this.neck.valid && this.body.valid) { this._computeGuitar(settings); this.mode = 'qr'; }
-    }
-    return true;
-  }
-
-  /** All three points at once (same thing, used by the simulation). */
-  calibrate(nut, bridge, lowE, settings) {
-    if (!this.neck.valid || !this.body.valid) return false;
-    return this.addCalibrationPoint(0, nut, settings) && this.addCalibrationPoint(1, bridge, settings) && this.addCalibrationPoint(2, lowE, settings);
-  }
-
-  clearCalibration() {
-    this.calibration = null;
-    try { localStorage.removeItem(CAL_KEY); } catch { /* ignore */ }
-  }
-
-  _loadCalibration() {
-    try { return JSON.parse(localStorage.getItem(CAL_KEY) || 'null'); } catch { return null; }
-  }
-
-  /** Eases the rendered pose towards the latest estimate (removes 15 Hz stepping). */
+  /** Eases the rendered pose towards the latest estimate (removes the detection-rate stepping). */
   updateDisplay(dt) {
     if (!this.hasGuitar) return false;
     if (!this.displayValid) { this.display.copy(this.guitar); this.displayValid = true; return true; }
-    const k = 1 - Math.exp(-dt / 0.04);
+    const k = 1 - Math.exp(-dt / 0.05);
     const p1 = new THREE.Vector3(), q1 = new THREE.Quaternion(), p2 = new THREE.Vector3(), q2 = new THREE.Quaternion();
-    this.display.decompose(p1, q1, _v2);
-    this.guitar.decompose(p2, q2, _v2);
+    this.display.decompose(p1, q1, _s);
+    this.guitar.decompose(p2, q2, _s);
     p1.lerp(p2, k); q1.slerp(q2, k);
-    this.display.compose(p1, q1, _v2.set(1, 1, 1));
+    this.display.compose(p1, q1, _s.set(1, 1, 1));
     return true;
   }
 }
