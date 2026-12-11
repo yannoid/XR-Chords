@@ -215,7 +215,10 @@ export class GuitarRig {
       this.ghosts.push({ disc, label });
     }
     this.chordTex = new Map();
+    this.nameTex = new Map();
     this.chordLabels = [0, 1].map(() => { const s = sprite(makeTextTexture('', {}), 0.07, 0.8); s.visible = false; this.dynamic.add(s); return s; });
+    // chord names travelling down the rails with their notes
+    this.fallLabels = [0, 1, 2, 3, 4, 5].map(() => { const s = sprite(makeTextTexture('', {}), 0.05, 2); s.visible = false; this.dynamic.add(s); return s; });
     // Thin sustain tails behind the note heads
     this.tailPool = [];
     for (let i = 0; i < 120; i++) {
@@ -234,6 +237,11 @@ export class GuitarRig {
       pts.userData = { age: 1, vel: new Float32Array(n * 3), origin: new THREE.Vector3() };
       this.dynamic.add(pts); this.bursts.push(pts);
     }
+  }
+
+  _nameTexture(name) {
+    if (!this.nameTex.has(name)) this.nameTex.set(name, makeTextTexture(name, { bg: 'rgba(242,194,48,0.92)', color: '#1a1300', stroke: null, font: 'bold 84px system-ui, sans-serif' }));
+    return this.nameTex.get(name);
   }
 
   /** Chord card: name + classic chord box (strings vertical, frets horizontal, finger numbers). */
@@ -378,49 +386,69 @@ export class GuitarRig {
     for (let i = used; i < this.notePool.length; i++) this.notePool[i].visible = false;
     for (let i = usedTails; i < this.tailPool.length; i++) this.tailPool[i].visible = false;
 
-    // Fingering: colored discs on the fretboard where each finger goes (finger number above),
-    // and a chord card (name + chord box) floating next to the neck. The next chord is
-    // previewed, faded, shortly before it starts.
-    let gi = 0, li = 0;
+    // Fingering, for anticipation:
+    //  - current chord: colored discs where each finger goes (finger number above) + chord card;
+    //  - next chord: its card is always shown above the current one (sharper as it gets closer),
+    //    and its fingering ghost appears `chordLeadSec` (real seconds) before the change;
+    //  - every chord change also has its name falling down the rails with its first strum.
+    let gi = 0, li = 0, fi = 0;
     if (song) {
-      const lead = song.beat * 1.2;
-      const shown = song.chords.filter((c) => t >= c.t - lead && t < c.t + c.d).slice(0, 2);
-      const hasCurrent = shown.some((c) => t >= c.t);
-      for (const c of shown) {
-        const current = t >= c.t;
-        let minF = 99;
-        // stack finger numbers a little higher for each string so neighbours never overlap
+      const lead = (settings.chordLeadSec ?? 3) * rate;           // score seconds
+      const cur = song.chords.find((c) => t >= c.t && t < c.t + c.d) || null;
+      const next = song.chords.find((c) => c.t > t && c !== cur) || null;
+      const minFret = (c) => Math.min(...c.shape.filter((n) => n.f > 0).map((n) => n.f), 99);
+      const ghost = (c, strong) => {
         const order = c.shape.filter((n) => n.f > 0).sort((a, b) => b.s - a.s);
         order.forEach((n, k) => {
           if (gi >= this.ghosts.length) return;
           const g = this.ghosts[gi++];
           const x = this.noteX(n.f), z = this.stringZ(n.s, x);
-          minF = Math.min(minF, n.f || 99);
           g.disc.position.set(x, 0.0015, z);
           g.disc.material.color.setHex(STRING_COLORS[n.s]);
-          g.disc.material.opacity = current ? 0.95 : 0.35;
-          g.disc.visible = n.f > 0;
+          g.disc.material.opacity = strong ? 0.95 : 0.4;
+          g.disc.visible = true;
           g.label.material.map = this.fingerTex[n.finger] || this.fingerTex[1];
-          g.label.material.opacity = current ? 1 : 0.4;
+          g.label.material.opacity = strong ? 1 : 0.5;
           g.label.position.set(x, 0.012 + k * 0.011, z);
-          g.label.scale.setScalar(current ? 0.011 : 0.008);
-          g.label.visible = n.f > 0 && n.finger > 0 && (current || !hasCurrent);
+          g.label.scale.setScalar(strong ? 0.011 : 0.009);
+          g.label.visible = n.finger > 0;
         });
-        if (li < this.chordLabels.length) {
-          const lab = this.chordLabels[li++];
-          const x = this.noteX(minF < 99 ? minF : 1);
-          lab.material.map = this._chordTexture(c.name, c.shape);
-          lab.material.opacity = current ? 1 : 0.55;
-          const h = current || !hasCurrent ? 0.07 : 0.045;
-          lab.scale.set(h * 0.8, h, 1);
-          // current chord card next to the hand, next chord card further up the rails
-          lab.position.set(x - 0.015, current || !hasCurrent ? 0.07 : 0.15, this.edgeZ(x) + 0.05);
-          lab.visible = true;
-        }
+      };
+      const card = (c, main, opacity) => {
+        if (li >= this.chordLabels.length) return;
+        const lab = this.chordLabels[li++];
+        const mf = minFret(c), x = this.noteX(mf < 99 ? mf : 1);
+        lab.material.map = this._chordTexture(c.name, c.shape);
+        lab.material.opacity = opacity;
+        const h = main ? 0.07 : 0.055;
+        lab.scale.set(h * 0.8, h, 1);
+        lab.position.set(x - 0.015, main ? 0.07 : 0.16, this.edgeZ(x) + 0.05);
+        lab.visible = true;
+      };
+      if (cur) { ghost(cur, true); card(cur, true, 1); }
+      if (next) {
+        const until = next.t - t;                                   // score seconds before the change
+        const k = THREE.MathUtils.clamp(1 - until / (lead * 2.5), 0, 1);
+        if (until <= lead && (!cur || next.name !== cur.name)) ghost(next, !cur);
+        card(next, !cur, cur ? 0.45 + 0.5 * k : 1);
+      }
+      // chord names falling with the first strum of each chord change
+      const tMax = t + H / speed;
+      for (const c of song.chords) {
+        if (c.t <= t) continue;
+        if (c.t > tMax || fi >= this.fallLabels.length) break;
+        const y = (c.t - t) * speed;
+        const mf = minFret(c), x = mf < 99 ? this.noteX(mf) : -0.016;
+        const s = this.fallLabels[fi++];
+        s.material.map = this._nameTexture(c.name);
+        s.material.opacity = Math.min(1, (H - y) / 0.15);
+        s.position.set(x, y + 0.045, this.edgeZ(x) + 0.04);
+        s.visible = true;
       }
     }
     for (; gi < this.ghosts.length; gi++) { this.ghosts[gi].disc.visible = false; this.ghosts[gi].label.visible = false; }
     for (; li < this.chordLabels.length; li++) this.chordLabels[li].visible = false;
+    for (; fi < this.fallLabels.length; fi++) this.fallLabels[fi].visible = false;
 
     // Effects
     for (const r of this.rings) {

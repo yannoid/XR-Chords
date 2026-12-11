@@ -27,8 +27,9 @@ export const DEFAULTS = {
 
   // Game
   playbackRate: 0.7,
-  noteSpeed: 0.5,          // m/s along the rails
-  railHeight: 1.1,         // m
+  noteSpeed: 0.45,         // m/s along the rails
+  railHeight: 1.5,         // m: notes are visible ~3.3 s before they must be played
+  chordLeadSec: 3,         // the next chord's fingering shows up this long before the change
   guideAudio: true,
   metronome: true,
   fireworks: true,
@@ -50,6 +51,8 @@ export const STRING_NAMES = { 1: 'e', 2: 'B', 3: 'G', 4: 'D', 5: 'A', 6: 'E' };
 export function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    // display timing is not a user setting: always take the current defaults
+    for (const k of ['noteSpeed', 'railHeight', 'chordLeadSec']) delete saved[k];
     return { ...structuredClone(DEFAULTS), ...saved };
   } catch {
     return structuredClone(DEFAULTS);

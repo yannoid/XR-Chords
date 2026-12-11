@@ -57,6 +57,56 @@ export function yin(buf, sampleRate, minHz = 60, maxHz = 900, threshold = 0.15) 
   return { freq: sampleRate / (tau + shift), clarity: 1 - cmnd[tau] };
 }
 
+/**
+ * Spectral pitch detector for very quiet sounds. A held note concentrates its energy in a few
+ * narrow peaks (its harmonics) that stand far above the noise floor of a long FFT, even when
+ * the note is weaker than the noise sample by sample. Picks the fundamental that explains the
+ * most prominent peaks (missing low harmonics count against, which avoids octave errors) and
+ * fits it on all matched harmonics for precision.
+ * @param db     dB magnitudes (AnalyserNode.getFloatFrequencyData)
+ * @param binHz  sampleRate / fftSize
+ * @returns {{freq:number, prominence:number, harmonics:number}|null}
+ */
+export function spectralPitch(db, binHz, fMin = 70, fMax = 380, maxHz = 2600) {
+  const kMin = Math.max(3, Math.floor(55 / binHz)), kMax = Math.min(db.length - 3, Math.floor(maxHz / binHz));
+  const band = [];
+  for (let k = kMin; k < kMax; k++) if (Number.isFinite(db[k])) band.push(db[k]);
+  if (band.length < 16) return null;
+  band.sort((a, b) => a - b);
+  const floor = band[band.length >> 1];
+  const peaks = [];
+  for (let k = kMin + 2; k < kMax - 2; k++) {
+    const v = db[k];
+    if (v > floor + 9 && v >= db[k - 1] && v > db[k + 1] && v >= db[k - 2] && v > db[k + 2]) {
+      const a = db[k - 1], c = db[k + 1], den = a - 2 * v + c;
+      const p = den < 0 ? 0.5 * (a - c) / den : 0; // parabolic interpolation (dB, Blackman window)
+      peaks.push({ f: (k + p) * binHz, prom: v - floor });
+    }
+  }
+  if (!peaks.length) return null;
+  peaks.sort((a, b) => b.prom - a.prom);
+  const top = peaks.slice(0, 14);
+  let best = null;
+  for (const pk of top) {
+    for (let h = 1; h <= 6; h++) {
+      const f0 = pk.f / h;
+      if (f0 < fMin || f0 > fMax) continue;
+      let score = 0, matched = 0, num = 0, den = 0;
+      for (let m = 1; m <= 10; m++) {
+        const target = m * f0;
+        if (target > maxHz) break;
+        let near = null;
+        for (const q of top) if (Math.abs(q.f - target) < target * 0.012 && (!near || q.prom > near.prom)) near = q;
+        if (near) { score += near.prom; matched++; num += near.prom * m * near.f; den += near.prom * m * m; }
+        else if (m <= 3) score -= 6;
+      }
+      if (matched && (!best || score > best.score)) best = { score, f: num / den, matched, prom: pk.prom };
+    }
+  }
+  if (!best || best.score < 14 || (best.matched < 2 && best.prom < 20)) return null;
+  return { freq: best.f, prominence: best.score, harmonics: best.matched };
+}
+
 /** Nearest string of the standard tuning and the offset in cents. */
 export function analyse(freq) {
   let best = STANDARD[0], bestCents = Infinity;
@@ -99,15 +149,16 @@ export class Tuner {
     this._src = ctx.createMediaStreamSource(this._stream);
     // Keep the guitar range only: below the low E rumble, above the high harmonics hiss.
     const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 60; hp.Q.value = 0.7;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400; lp.Q.value = 0.7;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600; lp.Q.value = 0.7;
     this._an = ctx.createAnalyser();
-    this._an.fftSize = 8192; // ~170 ms at 48 kHz: many periods, much better on weak sounds
+    this._an.fftSize = 16384; // ~340 ms at 48 kHz: 2.9 Hz bins, a held note stands out of the noise
+    this._an.smoothingTimeConstant = 0.5; // averages successive spectra: steadier on weak notes
     // Silent connection to the output so the browser always processes the branch (no feedback).
     this._mute = ctx.createGain(); this._mute.gain.value = 0;
     this._src.connect(hp).connect(lp).connect(this._an).connect(this._mute).connect(ctx.destination);
     this._nodes = [this._src, hp, lp, this._an, this._mute];
     this._buf = new Float32Array(this._an.fftSize);
-    this._half = new Float32Array(this._an.fftSize / 2); // decimated by 2 (low-passed above)
+    this._spec = new Float32Array(this._an.frequencyBinCount);
     this.active = true;
     this.reading = null; this._history = []; this.level = 0;
   }
@@ -135,19 +186,16 @@ export class Tuner {
     for (let i = 0; i < buf.length; i++) { buf[i] -= mean; rms += buf[i] * buf[i]; peak = Math.max(peak, Math.abs(buf[i])); }
     rms = Math.sqrt(rms / buf.length);
     this._peak = this._peak === undefined ? peak : Math.max(peak, this._peak * 0.98);
-    // meter
+    // meter (-90..-20 dBFS: an unplugged guitar heard by the headset is very quiet)
     const db = 20 * Math.log10(rms + 1e-9);
-    this.level = Math.max(0, Math.min(1, (db + 70) / 60));
-    // Pitch detection does not care about the volume and pure noise is rejected by the
-    // periodicity (clarity) test: only true silence is skipped.
-    const loud = rms > 0.0002;
+    this.level = Math.max(0, Math.min(1, (db + 90) / 70));
+    // Spectral detection: works far below the noise level as long as the note is held.
     let r = null;
-    if (loud) {
-      const h = this._half; // 2:1 decimation: 4x less work, guitar notes stay well below Nyquist
-      for (let i = 0; i < h.length; i++) h[i] = 0.5 * (buf[2 * i] + buf[2 * i + 1]);
-      r = yin(h, this.ctx.sampleRate / 2);
+    if (rms > 1e-6) {
+      this._an.getFloatFrequencyData(this._spec);
+      r = spectralPitch(this._spec, this.ctx.sampleRate / this._an.fftSize);
     }
-    if (!r || r.clarity < 0.55 || r.freq < 65 || r.freq > 700) {
+    if (!r) {
       if (this._history.length) this._history.shift();
       if (!this._history.length) this.reading = null;
       return this.reading;
