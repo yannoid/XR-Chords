@@ -190,9 +190,23 @@ export function poseToGLMatrix(pose) {
   ];
 }
 
-/** Parses a ChordXR sticker payload, e.g. "CXR:N40" -> { role: 'neck', size: 0.040 }. */
+/**
+ * Parses a ChordXR sticker payload: role + printed code edge in millimeters (decimals allowed,
+ * for label printers whose dot pitch gives sizes like 26.25 mm).
+ *   "CXR:N40" -> { role: 'neck', size: 0.040 }     "CXR:B26.25" -> { role: 'body', size: 0.02625 }
+ */
 export function parsePayload(text) {
-  const m = /^CXR:([NB])(\d{2,3})$/.exec((text || '').trim().toUpperCase());
+  const m = /^CXR:([NB])(\d{1,3}(?:\.\d{1,2})?)$/.exec((text || '').trim().toUpperCase());
   if (!m) return null;
-  return { role: m[1] === 'N' ? 'neck' : 'body', size: parseInt(m[2], 10) / 1000 };
+  const mm = parseFloat(m[2]);
+  if (!(mm >= 5 && mm <= 500)) return null;
+  return { role: m[1] === 'N' ? 'neck' : 'body', size: mm / 1000 };
+}
+
+/** Builds the payload for a code of `mm` millimeters, within the 10 characters of a version 1-H QR. */
+export function makePayload(role, mm) {
+  let s = (Math.round(mm * 100) / 100).toFixed(2).replace(/\.?0+$/, '');
+  let p = `CXR:${role === 'neck' ? 'N' : 'B'}${s}`;
+  if (p.length > 10) { s = (Math.round(mm * 10) / 10).toFixed(1).replace(/\.0$/, ''); p = `CXR:${role === 'neck' ? 'N' : 'B'}${s}`; }
+  return p;
 }

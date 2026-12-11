@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#0d0f17">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%238b5cff'/%3E%3Cpath d='M14 46 L50 18' stroke='%23f2c230' stroke-width='7' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='22' r='5' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
+  <script src="vendor/qrcode-generator/qrcode.js"></script>
   <script type="importmap">
   {
     "imports": {
@@ -21,8 +22,19 @@
   <header class="hero">
     <div class="brand">Chord<span>XR</span></div>
     <p class="tagline">print QRCodes, load a song, aim your guitar</p>
-    <button id="enter-xr" class="cta" disabled>Entrer en WebXR</button>
-    <p id="xr-status" class="status">Vérification du WebXR…</p>
+    <div class="hero-row">
+      <div>
+        <button id="enter-xr" class="cta" disabled>Entrer en WebXR</button>
+        <p id="xr-status" class="status">Vérification du WebXR…</p>
+      </div>
+      <aside id="for-pc" class="headset-card" hidden>
+        <div id="headset-qr" aria-label="QR code de l'adresse à ouvrir dans le casque"></div>
+        <div>
+          <h2>Ouvre-le dans ton Meta Quest 3</h2>
+          <p>Scanne ce QR code avec le casque, ou tape <b id="headset-url">chordxr.replics.fr</b> dans son navigateur, puis appuie sur « Entrer en WebXR ».</p>
+        </div>
+      </aside>
+    </div>
   </header>
 
   <main>
@@ -30,8 +42,8 @@
       <article class="step">
         <span class="num">1</span>
         <h2>Imprime les QR codes</h2>
-        <p>Deux ancres : une près du sillet (tête de guitare), une sur le corps. Imprime à 100 %, sur papier mat. Le casque doit les voir de face : pour jouer, utilise les drapeaux tournés vers toi.</p>
-        <a class="btn" href="print.html">Ouvrir la planche à imprimer</a>
+        <p>Deux ancres, une sur le manche et une sur le corps, collées sur la tranche côté Mi grave, face à tes yeux. Étiquettes Niimbot 50 × 30 générées au format exact (QR de 26,25 mm), ou planche A4.</p>
+        <a class="btn" href="stickers/">Imprimer les stickers</a>
       </article>
       <article class="step">
         <span class="num">2</span>
@@ -45,7 +57,7 @@
       <article class="step">
         <span class="num">3</span>
         <h2>Vise ta guitare</h2>
-        <p>Dans le casque, entre en WebXR et regarde la guitare : dès que les deux QR codes sont vus, le manche virtuel se cale tout seul, puis se recale en douceur à chaque fois que tu les revois. Avec les drapeaux, un étalonnage unique en 3 points à la manette suffit.</p>
+        <p>Dans le casque, entre en WebXR et regarde la guitare. La première fois que les deux QR sont vus, touche 3 points à la manette (sillet, chevalet, Mi grave case 12) ; c'est mémorisé. Ensuite le manche virtuel se cale tout seul et se recale en douceur à chaque fois que tu revois les QR.</p>
       </article>
     </section>
 
@@ -66,6 +78,12 @@
     <section class="settings">
       <h2>Ta guitare</h2>
       <div class="form">
+        <label>Où sont collés les stickers
+          <select id="opt-placement">
+            <option value="edge">Sur la tranche, face aux yeux (étalonnage unique)</option>
+            <option value="flat">À plat sur l'axe des cordes (sans étalonnage)</option>
+          </select>
+        </label>
         <label>Diapason (sillet → chevalet)
           <select id="opt-scale">
             <option value="648">648 mm · Fender, 25,5"</option>
@@ -113,7 +131,7 @@
         <ul>
           <li>Meta Quest 3 ou 3S, navigateur du Quest à jour.</li>
           <li>Autoriser « Caméras du casque » pour le navigateur (Paramètres → Confidentialité et sécurité → Autorisations des applis).</li>
-          <li>Les deux QR codes vus de face depuis tes yeux (moins de ~55°) : drapeaux + étalonnage, ou à plat sur l'axe des cordes si la guitare est inclinée vers toi.</li>
+          <li>Les deux QR codes vus de face depuis tes yeux (moins de ~55°) : sur la tranche côté Mi grave, avec l'étalonnage unique, ou à plat sur l'axe des cordes si la guitare est inclinée vers toi.</li>
           <li>Une pièce bien éclairée : la détection lit l'image de la caméra passthrough.</li>
         </ul>
         <p class="muted">Pas de QR sous la main ? Dans le casque, « Placer devant moi » affiche une guitare virtuelle pour essayer. <a href="test.html">Autotest de la détection</a></p>

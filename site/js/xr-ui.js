@@ -171,6 +171,7 @@ export class XRPanel {
     const rows = s.fineRows || [];
     this._btn('back', 36, 128, 200, 64, '◂ Retour', { small: true });
     this._btn('resetfine', 250, 128, 300, 64, 'Valeurs d\'usine', { small: true });
+    this._btn('placement', 564, 128, 400, 64, s.placement === 'flat' ? 'Stickers : à plat (auto)' : 'Stickers : tranche (étalonnés)', { small: true, on: true });
     // two columns of 4 settings: label, then [−] value [+]
     rows.forEach((r, i) => {
       const x = i < 4 ? 36 : 620, y = 210 + (i % 4) * 118;

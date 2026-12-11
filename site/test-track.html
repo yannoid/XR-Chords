@@ -89,6 +89,7 @@ async function run(name, opts = {}) {
   const S = SCENARIOS[name];
   const settings = structuredClone(DEFAULTS);
   settings.latencyMs = 0;
+  settings.placement = S.calibrate ? 'edge' : 'flat';
   if (opts.smoothing) settings.smoothing = opts.smoothing;
   const [tN, tB] = await Promise.all([tex('stickers/' + S.neck[0]), tex('stickers/' + S.body[0])]);
   scene.clear();

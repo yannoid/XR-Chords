@@ -117,6 +117,7 @@ function haptic(c) {
 // ---------------------------------------------------------------- calibration with the controller
 const CAL_STEPS = ['sillet (centre)', 'chevalet (centre)', 'Mi grave, case 12'];
 let calStep = -1;
+let calPrompted = false;
 
 function onSelect(c) {
   if (!renderer.xr.isPresenting) return;
@@ -156,7 +157,9 @@ function applySettingChange(key) {
   saveSettings(settings);
   if (key === 'scaleLength' || key === 'fretCount' || key === 'railHeight') rig.build(settings);
   if (key === 'showStrings') rig.setShowStrings(settings.showStrings);
-  if (['nutOffset', 'neckLateral', 'stringHeight', 'lefty'].includes(key) && tracker.mode === 'qr') tracker._computeGuitar(settings);
+  if (['nutOffset', 'neckLateral', 'stringHeight', 'lefty', 'placement'].includes(key) && tracker.mode !== 'manual' && tracker.neck.valid && tracker.body.valid) {
+    tracker.mode = tracker._computeGuitar(settings) ? 'qr' : 'none';
+  }
   syncForm();
 }
 
@@ -186,6 +189,11 @@ panel.onAction = (id) => {
     case 'strings': toggle('showStrings'); break;
     case 'debug': toggle('showDebug'); break;
     case 'lefty': toggle('lefty'); break;
+    case 'placement':
+      settings.placement = settings.placement === 'flat' ? 'edge' : 'flat';
+      applySettingChange('placement');
+      flash(settings.placement === 'flat' ? 'Stickers à plat sur l\'axe des cordes : calage automatique' : 'Stickers sur la tranche : étalonnage unique en 3 points');
+      break;
     case 'place': if (lastViewer) { tracker.placeInFront(lastViewer, settings); flash('Guitare virtuelle placée devant toi'); } break;
     case 'reanchor': tracker.reset(); flash('Suivi relancé : vise les deux QR codes'); break;
     case 'calibrate':
@@ -228,6 +236,7 @@ function updatePanelState(force = false) {
   if (calStep >= 0) message = `Étalonnage ${calStep + 1}/3 : pose le bout de la manette sur le ${CAL_STEPS[calStep]} et appuie sur la gâchette`;
   else if (flashMsg && now < flashUntil) { message = flashMsg; color = flashColor; }
   else if (cam.status === 'error') { message = cam.error; color = '#ff6b6b'; }
+  else if (tracker.needsCalibration(settings)) message = 'Les 2 QR sont vus : fais l\'étalonnage une fois (bouton « Étalonner »)';
   else if (!tracker.hasGuitar) message = 'Regarde ta guitare : les deux QR codes doivent être vus une fois';
   else if (t < 0) message = `Prépare-toi… ${Math.ceil(-t / song.beat)}`;
   else if (!player.playing) message = 'Prêt. Appuie sur Jouer (gâchette ou pincement)';
@@ -237,7 +246,7 @@ function updatePanelState(force = false) {
     { text: `Analyse ${cam.stats.decodeHz.toFixed(0)} img/s · ${cam.stats.lastMs.toFixed(0)} ms`, color: '#aab' },
     { text: `QR manche : ${ago(tracker.neck.lastSeen, now)}`, color: fresh(tracker.neck) },
     { text: `QR corps : ${ago(tracker.body.lastSeen, now)}`, color: fresh(tracker.body) },
-    { text: `Mode : ${tracker.mode === 'manual' ? 'placement manuel' : tracker.mode === 'qr' ? (tracker.calibration ? 'QR + étalonnage' : 'QR automatique') : 'recherche…'}`, color: '#aab' },
+    { text: `Mode : ${tracker.mode === 'manual' ? 'placement manuel' : tracker.mode === 'qr' ? (tracker.calibration ? 'QR + étalonnage' : 'QR à plat, auto') : tracker.needsCalibration(settings) ? 'étalonnage requis' : 'recherche…'}`, color: '#aab' },
   ];
   panel.setState({
     songTitle: song ? `${song.artist} · ${song.title}` : '',
@@ -249,6 +258,7 @@ function updatePanelState(force = false) {
     guideAudio: settings.guideAudio, metronome: settings.metronome, fireworks: settings.fireworks,
     showStrings: settings.showStrings, showDebug: settings.showDebug, lefty: settings.lefty,
     calibrating: calStep >= 0 ? `${calStep + 1}/3` : '',
+    placement: settings.placement,
     status,
     fineRows: FINE.map((r) => ({ key: r.key, label: r.label, value: r.fmt(settings[r.key]) })),
   });
@@ -290,6 +300,8 @@ function processDetections(now) {
     // (a manual placement is replaced as soon as both stickers have been seen)
     tracker.addDetections(m.codes, cam.intrinsics(settings), viewer, settings, cam.side, now);
   }
+  // Stickers on the edge: the first time both are seen, start the one-time calibration by itself.
+  if (calStep < 0 && !calPrompted && tracker.needsCalibration(settings)) { calStep = 0; calPrompted = true; }
 }
 
 function updateGizmos(now) {
@@ -399,6 +411,7 @@ async function enterXR() {
   }
   session.addEventListener('end', onSessionEnd);
   tracker.reset();
+  calPrompted = false;
   panel.placed = false;
   panel.page = 'main';
   panel.mesh.visible = true;
@@ -444,6 +457,7 @@ bindCheck('#opt-strings', 'showStrings');
 bindCheck('#opt-lefty', 'lefty');
 
 $('#opt-scale').addEventListener('change', (e) => { settings.scaleLength = +e.target.value / 1000; applySettingChange('scaleLength'); placePreview(); });
+$('#opt-placement').addEventListener('change', (e) => { settings.placement = e.target.value; applySettingChange('placement'); });
 $('#opt-nut').addEventListener('change', (e) => { settings.nutOffset = +e.target.value / 1000; applySettingChange('nutOffset'); });
 $('#opt-reset').addEventListener('click', () => {
   Object.assign(settings, resetSettings());
@@ -460,6 +474,7 @@ function syncForm() {
   $('#opt-strings').checked = settings.showStrings;
   $('#opt-lefty').checked = settings.lefty;
   $('#opt-scale').value = Math.round(settings.scaleLength * 1000);
+  $('#opt-placement').value = settings.placement;
   $('#opt-nut').value = Math.round(settings.nutOffset * 1000);
   rateSel.value = String(settings.playbackRate);
 }
@@ -487,7 +502,24 @@ if (new URLSearchParams(location.search).has('emulate')) {
     window.xrDevice = dev;
   } catch (e) { console.warn('IWER indisponible', e); }
 }
+// On a computer or a phone (not a headset browser): show a QR code of this address to open it in the Quest.
+function showHeadsetQR() {
+  const isHeadset = /OculusBrowser|Quest|Pico|Wolvic|VR\b/i.test(navigator.userAgent);
+  if (isHeadset || !window.qrcode) return;
+  const url = location.origin + '/';
+  const qr = window.qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  const n = qr.getModuleCount();
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + 2} ${r + 2}h1v1h-1z`;
+  $('#headset-qr').innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 4} ${n + 4}" shape-rendering="crispEdges"><rect width="${n + 4}" height="${n + 4}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  $('#headset-url').textContent = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  $('#for-pc').hidden = false;
+}
+
 syncForm();
+showHeadsetQR();
 checkXR();
 selectSong(settings.songId).catch((e) => { $('#song-info').textContent = 'Erreur de chargement : ' + e.message; });
 // handy for debugging from the console

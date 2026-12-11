@@ -64,7 +64,10 @@ export class GuitarTracker {
     this.lastMarkers = [];                // for debug drawing: [{role, matrix, size}]
   }
 
-  get hasGuitar() { return this.mode === 'manual' || (this.neck.valid && this.body.valid); }
+  get hasGuitar() { return this.mode === 'manual' || (this.mode === 'qr' && this.neck.valid && this.body.valid); }
+
+  /** Both stickers tracked but the placement needs the one-time calibration first. */
+  needsCalibration(settings) { return this.neck.valid && this.body.valid && !this.calibration && settings.placement !== 'flat'; }
 
   reset() {
     this.neck = new Anchor('neck');
@@ -139,10 +142,7 @@ export class GuitarTracker {
       this[other].blend(p, q, alpha);
       this[other].lastUpdate = now;
     }
-    if (this.neck.valid && this.body.valid) {
-      this._computeGuitar(settings);
-      this.mode = 'qr';
-    }
+    if (this.neck.valid && this.body.valid && this._computeGuitar(settings)) this.mode = 'qr';
   }
 
   _priorNormal(role) {
@@ -161,8 +161,10 @@ export class GuitarTracker {
       const bridge = new THREE.Vector3().fromArray(cal.bridgeInBody).applyMatrix4(B);
       const lowE = new THREE.Vector3().fromArray(cal.lowEInBody).applyMatrix4(B);
       this._setFrame(nut, bridge, lowE, settings);
-      return;
+      return true;
     }
+    // Stickers on the edge (or anywhere): nothing tells where the strings are until calibrated.
+    if (settings.placement !== 'flat') return false;
     // Automatic placement (no calibration): the body sticker lies flat on the top, centered on
     // the string axis beyond the bridge, and gives the fretboard normal. The neck sticker is
     // centered on the axis near the nut; only its center is used, so it can be flat on the
@@ -178,6 +180,7 @@ export class GuitarTracker {
       .addScaledVector(z, settings.neckLateral * (settings.lefty ? -1 : 1));
     const y = new THREE.Vector3().crossVectors(z, axis).normalize();
     this.guitar.makeBasis(axis, y, z).setPosition(nut);
+    return true;
   }
 
   /** Builds G from three points (nut center, bridge center, a point on the low E string). */

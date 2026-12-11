@@ -3,6 +3,8 @@ const KEY = 'chordxr.settings.v1';
 
 export const DEFAULTS = {
   // Guitar
+  placement: 'edge',       // 'edge': stickers on the edge (tranche) facing the eyes, one-time calibration
+                           // 'flat': stickers flat on the string axis, no calibration
   scaleLength: 0.648,      // m, nut -> saddles (Fender 648, Gibson 628, PRS 635, classique 650)
   nutOffset: 0.035,        // m, from the neck sticker center to the nut, towards the bridge
   neckLateral: 0.0,        // m, neck sticker center offset across the neck (+ = towards high e)
